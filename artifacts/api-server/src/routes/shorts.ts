@@ -43,6 +43,7 @@ Analyze the provided script/transcript and return a JSON object with this exact 
 }
 
 Rules:
+- ALWAYS respond in English, regardless of the language of the input script or transcript
 - strengths: 2-4 items
 - weakPoints: 2-4 items
 - improvements: 3-5 items
