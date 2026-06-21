@@ -47,6 +47,18 @@ Rules:
 - Focus on hook power, pacing, retention, call-to-action, and emotional triggers
 - Return ONLY valid JSON, no markdown fences`;
 
+function getOpenAIErrorMessage(err: unknown): string {
+  if (err && typeof err === "object" && "status" in err) {
+    const status = (err as { status: number }).status;
+    const code = (err as { code?: string }).code;
+    if (status === 401 || code === "invalid_api_key") return "Invalid OpenAI API key. Please update your OPENAI_API_KEY secret.";
+    if (status === 429 || code === "insufficient_quota") return "Your OpenAI account has no credits. Please add billing at platform.openai.com/settings/billing.";
+    if (status === 429) return "OpenAI rate limit reached. Please wait a moment and try again.";
+    if (status === 503 || status === 500) return "OpenAI is temporarily unavailable. Please try again in a moment.";
+  }
+  return "AI analysis failed. Please try again.";
+}
+
 async function runAnalysis(script: string, topic?: string | null): Promise<unknown> {
   const userMessage = `Script to analyze:\n${script}${topic ? `\n\nNiche/Topic: ${topic}` : ""}`;
 
@@ -94,7 +106,7 @@ router.post("/shorts/analyze", async (req, res): Promise<void> => {
     raw = await runAnalysis(script, topic);
   } catch (err) {
     req.log.error(err, "AI analysis failed");
-    res.status(500).json({ error: "AI analysis failed" });
+    res.status(500).json({ error: getOpenAIErrorMessage(err) });
     return;
   }
 
@@ -142,7 +154,7 @@ router.post("/shorts/analyze-url", async (req, res): Promise<void> => {
     raw = await runAnalysis(transcript, topic);
   } catch (err) {
     req.log.error(err, "AI analysis failed");
-    res.status(500).json({ error: "AI analysis failed" });
+    res.status(500).json({ error: getOpenAIErrorMessage(err) });
     return;
   }
 
@@ -179,7 +191,7 @@ router.post("/shorts/analyze-video", upload.single("video"), async (req, res): P
     }
   } catch (err) {
     req.log.error(err, "Whisper transcription failed");
-    res.status(500).json({ error: "Failed to transcribe the video. Please try again." });
+    res.status(500).json({ error: getOpenAIErrorMessage(err) });
     return;
   }
 
@@ -188,7 +200,7 @@ router.post("/shorts/analyze-video", upload.single("video"), async (req, res): P
     raw = await runAnalysis(transcript, topic);
   } catch (err) {
     req.log.error(err, "AI analysis failed");
-    res.status(500).json({ error: "AI analysis failed" });
+    res.status(500).json({ error: getOpenAIErrorMessage(err) });
     return;
   }
 
