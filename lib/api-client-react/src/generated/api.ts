@@ -23,7 +23,8 @@ import type {
   ErrorResponse,
   HealthStatus,
   ShortAnalysis,
-  ShortInput
+  ShortInput,
+  ShortUrlInput
 } from './api.schemas';
 
 import { customFetch } from '../custom-fetch';
@@ -186,5 +187,77 @@ export const useAnalyzeShort = <TError = ErrorType<ErrorResponse>,
         TContext
       > => {
       return useMutation(getAnalyzeShortMutationOptions(options));
+    }
+
+export const getAnalyzeShortFromUrlUrl = () => {
+
+
+
+
+  return `/api/shorts/analyze-url`
+}
+
+/**
+ * Fetches the transcript from a YouTube Short URL and returns detailed feedback
+ * @summary Analyze a YouTube Short from a URL
+ */
+export const analyzeShortFromUrl = async (shortUrlInput: ShortUrlInput, options?: RequestInit): Promise<ShortAnalysis> => {
+
+  return customFetch<ShortAnalysis>(getAnalyzeShortFromUrlUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(
+      shortUrlInput,)
+  }
+);}
+
+
+
+
+export const getAnalyzeShortFromUrlMutationOptions = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof analyzeShortFromUrl>>, TError,{data: BodyType<ShortUrlInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof analyzeShortFromUrl>>, TError,{data: BodyType<ShortUrlInput>}, TContext> => {
+
+const mutationKey = ['analyzeShortFromUrl'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof analyzeShortFromUrl>>, {data: BodyType<ShortUrlInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  analyzeShortFromUrl(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AnalyzeShortFromUrlMutationResult = NonNullable<Awaited<ReturnType<typeof analyzeShortFromUrl>>>
+    export type AnalyzeShortFromUrlMutationBody = BodyType<ShortUrlInput>
+    export type AnalyzeShortFromUrlMutationError = ErrorType<ErrorResponse>
+
+    /**
+ * @summary Analyze a YouTube Short from a URL
+ */
+export const useAnalyzeShortFromUrl = <TError = ErrorType<ErrorResponse>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof analyzeShortFromUrl>>, TError,{data: BodyType<ShortUrlInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof analyzeShortFromUrl>>,
+        TError,
+        {data: BodyType<ShortUrlInput>},
+        TContext
+      > => {
+      return useMutation(getAnalyzeShortFromUrlMutationOptions(options));
     }
 

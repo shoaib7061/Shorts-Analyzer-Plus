@@ -13,5 +13,6 @@ export * from './hookAnalysisRating';
 export * from './improvementItem';
 export * from './shortAnalysis';
 export * from './shortInput';
+export * from './shortUrlInput';
 export * from './strengthItem';
 export * from './weakPointItem';

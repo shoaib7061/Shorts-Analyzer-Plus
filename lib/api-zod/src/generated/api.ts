@@ -61,3 +61,43 @@ export const AnalyzeShortResponse = zod.object({
 })
 
 
+/**
+ * Fetches the transcript from a YouTube Short URL and returns detailed feedback
+ * @summary Analyze a YouTube Short from a URL
+ */
+export const AnalyzeShortFromUrlBody = zod.object({
+  "youtubeUrl": zod.string().describe('The YouTube Shorts URL to analyze'),
+  "topic": zod.string().nullish().describe('Optional topic\/niche of the Short')
+})
+
+export const analyzeShortFromUrlResponseOverallScoreMin = 0;
+export const analyzeShortFromUrlResponseOverallScoreMax = 100;
+
+
+
+export const AnalyzeShortFromUrlResponse = zod.object({
+  "overallScore": zod.number().min(analyzeShortFromUrlResponseOverallScoreMin).max(analyzeShortFromUrlResponseOverallScoreMax),
+  "overallVerdict": zod.string(),
+  "hook": zod.object({
+  "rating": zod.enum(['best', 'good', 'average', 'not_good']),
+  "verdict": zod.string(),
+  "explanation": zod.string()
+}),
+  "strengths": zod.array(zod.object({
+  "title": zod.string(),
+  "description": zod.string()
+})),
+  "weakPoints": zod.array(zod.object({
+  "title": zod.string(),
+  "description": zod.string(),
+  "suggestion": zod.string()
+})),
+  "improvements": zod.array(zod.object({
+  "area": zod.string(),
+  "tip": zod.string()
+})),
+  "improvedScript": zod.string(),
+  "scriptBreakdown": zod.string()
+})
+
+

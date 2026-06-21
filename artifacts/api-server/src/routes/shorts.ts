@@ -1,27 +1,22 @@
 import { Router, type IRouter } from "express";
 import OpenAI from "openai";
-import { AnalyzeShortBody, AnalyzeShortResponse } from "@workspace/api-zod";
+import multer from "multer";
+import { YoutubeTranscript } from "youtube-transcript";
+import { toFile } from "openai/uploads";
+import { AnalyzeShortBody, AnalyzeShortResponse, AnalyzeShortFromUrlBody } from "@workspace/api-zod";
 
 if (!process.env.OPENAI_API_KEY) {
   throw new Error("OPENAI_API_KEY must be set.");
 }
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
 
 const router: IRouter = Router();
 
-router.post("/shorts/analyze", async (req, res): Promise<void> => {
-  const parsed = AnalyzeShortBody.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.message });
-    return;
-  }
+const SYSTEM_PROMPT = `You are an expert YouTube Shorts content strategist and scriptwriter. You deeply understand viral content, retention psychology, and the YouTube Shorts algorithm.
 
-  const { script, topic } = parsed.data;
-
-  const systemPrompt = `You are an expert YouTube Shorts content strategist and scriptwriter. You deeply understand viral content, retention psychology, and the YouTube Shorts algorithm.
-
-Analyze the provided script and return a JSON object with this exact structure:
+Analyze the provided script/transcript and return a JSON object with this exact structure:
 {
   "overallScore": <integer 0-100>,
   "overallVerdict": "<2-3 sentence summary of the overall quality>",
@@ -45,41 +40,159 @@ Analyze the provided script and return a JSON object with this exact structure:
 
 Rules:
 - strengths: 2-4 items
-- weakPoints: 2-4 items  
+- weakPoints: 2-4 items
 - improvements: 3-5 items
 - Be brutally honest but constructive
 - The improvedScript should be fully usable, natural, and optimized for the platform
 - Focus on hook power, pacing, retention, call-to-action, and emotional triggers
 - Return ONLY valid JSON, no markdown fences`;
 
-  const userMessage = `Script to analyze:
-${script}${topic ? `\n\nNiche/Topic: ${topic}` : ""}`;
+async function runAnalysis(script: string, topic?: string | null): Promise<unknown> {
+  const userMessage = `Script to analyze:\n${script}${topic ? `\n\nNiche/Topic: ${topic}` : ""}`;
 
   const response = await openai.chat.completions.create({
-    model: "gpt-5.1",
+    model: "gpt-4o",
     max_completion_tokens: 4096,
     messages: [
-      { role: "system", content: systemPrompt },
+      { role: "system", content: SYSTEM_PROMPT },
       { role: "user", content: userMessage },
     ],
     response_format: { type: "json_object" },
   });
 
   const content = response.choices[0]?.message?.content;
-  if (!content) {
-    res.status(500).json({ error: "No response from AI" });
-    return;
-  }
+  if (!content) throw new Error("No response from AI");
+  return JSON.parse(content);
+}
 
-  let parsed2: unknown;
+function extractVideoId(url: string): string | null {
   try {
-    parsed2 = JSON.parse(content);
+    const parsed = new URL(url);
+    if (parsed.hostname === "youtu.be") return parsed.pathname.slice(1).split("?")[0];
+    if (parsed.hostname.includes("youtube.com")) {
+      const shorts = parsed.pathname.match(/\/shorts\/([^/?]+)/);
+      if (shorts) return shorts[1];
+      return parsed.searchParams.get("v");
+    }
+    return null;
   } catch {
-    res.status(500).json({ error: "Failed to parse AI response" });
+    return null;
+  }
+}
+
+router.post("/shorts/analyze", async (req, res): Promise<void> => {
+  const parsed = AnalyzeShortBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
     return;
   }
 
-  const validated = AnalyzeShortResponse.safeParse(parsed2);
+  const { script, topic } = parsed.data;
+
+  let raw: unknown;
+  try {
+    raw = await runAnalysis(script, topic);
+  } catch (err) {
+    req.log.error(err, "AI analysis failed");
+    res.status(500).json({ error: "AI analysis failed" });
+    return;
+  }
+
+  const validated = AnalyzeShortResponse.safeParse(raw);
+  if (!validated.success) {
+    req.log.error({ error: validated.error.message }, "AI response validation failed");
+    res.status(500).json({ error: "Invalid AI response structure" });
+    return;
+  }
+
+  res.json(validated.data);
+});
+
+router.post("/shorts/analyze-url", async (req, res): Promise<void> => {
+  const parsed = AnalyzeShortFromUrlBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+
+  const { youtubeUrl, topic } = parsed.data;
+
+  const videoId = extractVideoId(youtubeUrl);
+  if (!videoId) {
+    res.status(400).json({ error: "Invalid YouTube URL. Please provide a valid YouTube Shorts link." });
+    return;
+  }
+
+  let transcript: string;
+  try {
+    const segments = await YoutubeTranscript.fetchTranscript(videoId);
+    transcript = segments.map((s) => s.text).join(" ").replace(/\s+/g, " ").trim();
+    if (!transcript || transcript.length < 10) {
+      res.status(400).json({ error: "Could not extract transcript. The video may not have captions available." });
+      return;
+    }
+  } catch (err) {
+    req.log.error(err, "Failed to fetch YouTube transcript");
+    res.status(400).json({ error: "Could not fetch transcript. The video may be private, unavailable, or have no captions." });
+    return;
+  }
+
+  let raw: unknown;
+  try {
+    raw = await runAnalysis(transcript, topic);
+  } catch (err) {
+    req.log.error(err, "AI analysis failed");
+    res.status(500).json({ error: "AI analysis failed" });
+    return;
+  }
+
+  const validated = AnalyzeShortResponse.safeParse(raw);
+  if (!validated.success) {
+    req.log.error({ error: validated.error.message }, "AI response validation failed");
+    res.status(500).json({ error: "Invalid AI response structure" });
+    return;
+  }
+
+  res.json(validated.data);
+});
+
+router.post("/shorts/analyze-video", upload.single("video"), async (req, res): Promise<void> => {
+  if (!req.file) {
+    res.status(400).json({ error: "No video file uploaded." });
+    return;
+  }
+
+  const topic = typeof req.body.topic === "string" ? req.body.topic : undefined;
+
+  let transcript: string;
+  try {
+    const file = await toFile(req.file.buffer, req.file.originalname || "video.mp4", { type: req.file.mimetype });
+    const transcription = await openai.audio.transcriptions.create({
+      file,
+      model: "whisper-1",
+      response_format: "text",
+    });
+    transcript = typeof transcription === "string" ? transcription : (transcription as { text: string }).text;
+    if (!transcript || transcript.length < 10) {
+      res.status(400).json({ error: "Could not transcribe audio from the video. Please ensure the video has clear speech." });
+      return;
+    }
+  } catch (err) {
+    req.log.error(err, "Whisper transcription failed");
+    res.status(500).json({ error: "Failed to transcribe the video. Please try again." });
+    return;
+  }
+
+  let raw: unknown;
+  try {
+    raw = await runAnalysis(transcript, topic);
+  } catch (err) {
+    req.log.error(err, "AI analysis failed");
+    res.status(500).json({ error: "AI analysis failed" });
+    return;
+  }
+
+  const validated = AnalyzeShortResponse.safeParse(raw);
   if (!validated.success) {
     req.log.error({ error: validated.error.message }, "AI response validation failed");
     res.status(500).json({ error: "Invalid AI response structure" });

@@ -22,6 +22,16 @@ export interface ShortInput {
   topic?: string | null;
 }
 
+export interface ShortUrlInput {
+  /** The YouTube Shorts URL to analyze */
+  youtubeUrl: string;
+  /**
+     * Optional topic/niche of the Short
+     * @nullable
+     */
+  topic?: string | null;
+}
+
 export type HookAnalysisRating = typeof HookAnalysisRating[keyof typeof HookAnalysisRating];
 
 

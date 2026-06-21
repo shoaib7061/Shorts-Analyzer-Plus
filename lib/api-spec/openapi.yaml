@@ -56,6 +56,37 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /shorts/analyze-url:
+    post:
+      operationId: analyzeShortFromUrl
+      tags: [shorts]
+      summary: Analyze a YouTube Short from a URL
+      description: Fetches the transcript from a YouTube Short URL and returns detailed feedback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShortUrlInput"
+      responses:
+        "200":
+          description: Analysis result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShortAnalysis"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -74,6 +105,17 @@ components:
           type: string
           minLength: 10
           description: The script or transcript of the YouTube Short
+        topic:
+          type: ["string", "null"]
+          description: Optional topic/niche of the Short
+    ShortUrlInput:
+      type: object
+      required:
+        - youtubeUrl
+      properties:
+        youtubeUrl:
+          type: string
+          description: The YouTube Shorts URL to analyze
         topic:
           type: ["string", "null"]
           description: Optional topic/niche of the Short
