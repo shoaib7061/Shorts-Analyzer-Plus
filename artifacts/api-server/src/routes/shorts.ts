@@ -1,15 +1,14 @@
 import { Router, type IRouter } from "express";
-import OpenAI from "openai";
+import Groq from "groq-sdk";
 import multer from "multer";
 import { YoutubeTranscript } from "youtube-transcript";
-import { toFile } from "openai/uploads";
 import { AnalyzeShortBody, AnalyzeShortResponse, AnalyzeShortFromUrlBody } from "@workspace/api-zod";
 
-if (!process.env.OPENAI_API_KEY) {
-  throw new Error("OPENAI_API_KEY must be set.");
+if (!process.env.GROQ_API_KEY) {
+  throw new Error("GROQ_API_KEY must be set.");
 }
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
 
 const router: IRouter = Router();
@@ -47,14 +46,13 @@ Rules:
 - Focus on hook power, pacing, retention, call-to-action, and emotional triggers
 - Return ONLY valid JSON, no markdown fences`;
 
-function getOpenAIErrorMessage(err: unknown): string {
+function getGroqErrorMessage(err: unknown): string {
   if (err && typeof err === "object" && "status" in err) {
     const status = (err as { status: number }).status;
     const code = (err as { code?: string }).code;
-    if (status === 401 || code === "invalid_api_key") return "Invalid OpenAI API key. Please update your OPENAI_API_KEY secret.";
-    if (status === 429 || code === "insufficient_quota") return "Your OpenAI account has no credits. Please add billing at platform.openai.com/settings/billing.";
-    if (status === 429) return "OpenAI rate limit reached. Please wait a moment and try again.";
-    if (status === 503 || status === 500) return "OpenAI is temporarily unavailable. Please try again in a moment.";
+    if (status === 401 || code === "invalid_api_key") return "Invalid Groq API key. Please update your GROQ_API_KEY secret.";
+    if (status === 429) return "Groq rate limit reached. Please wait a moment and try again.";
+    if (status === 503 || status === 500) return "Groq is temporarily unavailable. Please try again in a moment.";
   }
   return "AI analysis failed. Please try again.";
 }
@@ -62,9 +60,9 @@ function getOpenAIErrorMessage(err: unknown): string {
 async function runAnalysis(script: string, topic?: string | null): Promise<unknown> {
   const userMessage = `Script to analyze:\n${script}${topic ? `\n\nNiche/Topic: ${topic}` : ""}`;
 
-  const response = await openai.chat.completions.create({
-    model: "gpt-4o",
-    max_completion_tokens: 4096,
+  const response = await groq.chat.completions.create({
+    model: "llama-3.3-70b-versatile",
+    max_tokens: 4096,
     messages: [
       { role: "system", content: SYSTEM_PROMPT },
       { role: "user", content: userMessage },
@@ -106,7 +104,7 @@ router.post("/shorts/analyze", async (req, res): Promise<void> => {
     raw = await runAnalysis(script, topic);
   } catch (err) {
     req.log.error(err, "AI analysis failed");
-    res.status(500).json({ error: getOpenAIErrorMessage(err) });
+    res.status(500).json({ error: getGroqErrorMessage(err) });
     return;
   }
 
@@ -154,7 +152,7 @@ router.post("/shorts/analyze-url", async (req, res): Promise<void> => {
     raw = await runAnalysis(transcript, topic);
   } catch (err) {
     req.log.error(err, "AI analysis failed");
-    res.status(500).json({ error: getOpenAIErrorMessage(err) });
+    res.status(500).json({ error: getGroqErrorMessage(err) });
     return;
   }
 
@@ -178,10 +176,9 @@ router.post("/shorts/analyze-video", upload.single("video"), async (req, res): P
 
   let transcript: string;
   try {
-    const file = await toFile(req.file.buffer, req.file.originalname || "video.mp4", { type: req.file.mimetype });
-    const transcription = await openai.audio.transcriptions.create({
-      file,
-      model: "whisper-1",
+    const transcription = await groq.audio.transcriptions.create({
+      file: new File([req.file.buffer], req.file.originalname || "video.mp4", { type: req.file.mimetype }),
+      model: "whisper-large-v3",
       response_format: "text",
     });
     transcript = typeof transcription === "string" ? transcription : (transcription as { text: string }).text;
@@ -191,7 +188,7 @@ router.post("/shorts/analyze-video", upload.single("video"), async (req, res): P
     }
   } catch (err) {
     req.log.error(err, "Whisper transcription failed");
-    res.status(500).json({ error: getOpenAIErrorMessage(err) });
+    res.status(500).json({ error: getGroqErrorMessage(err) });
     return;
   }
 
@@ -200,7 +197,7 @@ router.post("/shorts/analyze-video", upload.single("video"), async (req, res): P
     raw = await runAnalysis(transcript, topic);
   } catch (err) {
     req.log.error(err, "AI analysis failed");
-    res.status(500).json({ error: getOpenAIErrorMessage(err) });
+    res.status(500).json({ error: getGroqErrorMessage(err) });
     return;
   }
 

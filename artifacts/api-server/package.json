@@ -16,6 +16,7 @@
     "cors": "^2.8.6",
     "drizzle-orm": "catalog:",
     "express": "^5.2.1",
+    "groq-sdk": "^1.2.1",
     "multer": "^2.2.0",
     "openai": "^4.100.0",
     "pino": "^9.14.0",
