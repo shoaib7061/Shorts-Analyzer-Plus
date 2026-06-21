@@ -1,15 +1,16 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: YouTube Shorts Analyzer API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: shorts
+    description: YouTube Shorts analysis
 paths:
   /healthz:
     get:
@@ -24,6 +25,37 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /shorts/analyze:
+    post:
+      operationId: analyzeShort
+      tags: [shorts]
+      summary: Analyze a YouTube Short script
+      description: Analyzes a YouTube Short script and returns detailed feedback
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ShortInput"
+      responses:
+        "200":
+          description: Analysis result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ShortAnalysis"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -33,4 +65,105 @@ components:
           type: string
       required:
         - status
-
+    ShortInput:
+      type: object
+      required:
+        - script
+      properties:
+        script:
+          type: string
+          minLength: 10
+          description: The script or transcript of the YouTube Short
+        topic:
+          type: ["string", "null"]
+          description: Optional topic/niche of the Short
+    HookAnalysis:
+      type: object
+      required:
+        - rating
+        - verdict
+        - explanation
+      properties:
+        rating:
+          type: string
+          enum: [best, good, average, not_good]
+        verdict:
+          type: string
+        explanation:
+          type: string
+    StrengthItem:
+      type: object
+      required:
+        - title
+        - description
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+    WeakPointItem:
+      type: object
+      required:
+        - title
+        - description
+        - suggestion
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        suggestion:
+          type: string
+    ImprovementItem:
+      type: object
+      required:
+        - area
+        - tip
+      properties:
+        area:
+          type: string
+        tip:
+          type: string
+    ShortAnalysis:
+      type: object
+      required:
+        - overallScore
+        - overallVerdict
+        - hook
+        - strengths
+        - weakPoints
+        - improvements
+        - improvedScript
+        - scriptBreakdown
+      properties:
+        overallScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+        overallVerdict:
+          type: string
+        hook:
+          $ref: "#/components/schemas/HookAnalysis"
+        strengths:
+          type: array
+          items:
+            $ref: "#/components/schemas/StrengthItem"
+        weakPoints:
+          type: array
+          items:
+            $ref: "#/components/schemas/WeakPointItem"
+        improvements:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImprovementItem"
+        improvedScript:
+          type: string
+        scriptBreakdown:
+          type: string
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
