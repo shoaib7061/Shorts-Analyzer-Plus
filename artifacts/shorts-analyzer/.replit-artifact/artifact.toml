@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "YouTube Shorts Analyzer"
+version = "1.0.0"
+id = "artifacts/shorts-analyzer"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 26009
+
+[services.development]
+run = "pnpm --filter @workspace/shorts-analyzer run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/shorts-analyzer", "run", "build" ]
+publicDir = "artifacts/shorts-analyzer/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "26009"
+BASE_PATH = "/"
