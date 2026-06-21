@@ -1,8 +1,13 @@
 import { Router, type IRouter } from "express";
 import Groq from "groq-sdk";
 import multer from "multer";
+import ffmpeg from "fluent-ffmpeg";
 import { YoutubeTranscript } from "youtube-transcript";
 import { AnalyzeShortBody, AnalyzeShortResponse, AnalyzeShortFromUrlBody } from "@workspace/api-zod";
+import { tmpdir } from "os";
+import { join } from "path";
+import { writeFile, readFile, unlink } from "fs/promises";
+import { randomUUID } from "crypto";
 
 if (!process.env.GROQ_API_KEY) {
   throw new Error("GROQ_API_KEY must be set.");
@@ -73,6 +78,27 @@ async function runAnalysis(script: string, topic?: string | null): Promise<unkno
   const content = response.choices[0]?.message?.content;
   if (!content) throw new Error("No response from AI");
   return JSON.parse(content);
+}
+
+async function extractAudioBuffer(videoBuffer: Buffer, mimeType: string): Promise<Buffer> {
+  const id = randomUUID();
+  const ext = mimeType.includes("webm") ? "webm" : mimeType.includes("mov") ? "mov" : "mp4";
+  const inputPath = join(tmpdir(), `${id}.${ext}`);
+  const outputPath = join(tmpdir(), `${id}.mp3`);
+  await writeFile(inputPath, videoBuffer);
+  await new Promise<void>((resolve, reject) => {
+    ffmpeg(inputPath)
+      .noVideo()
+      .audioCodec("libmp3lame")
+      .audioBitrate(64)
+      .output(outputPath)
+      .on("end", () => resolve())
+      .on("error", (err) => reject(err))
+      .run();
+  });
+  const audio = await readFile(outputPath);
+  await Promise.all([unlink(inputPath).catch(() => {}), unlink(outputPath).catch(() => {})]);
+  return audio;
 }
 
 function extractVideoId(url: string): string | null {
@@ -176,8 +202,9 @@ router.post("/shorts/analyze-video", upload.single("video"), async (req, res): P
 
   let transcript: string;
   try {
+    const audioBuffer = await extractAudioBuffer(req.file.buffer, req.file.mimetype);
     const transcription = await groq.audio.transcriptions.create({
-      file: new File([req.file.buffer], req.file.originalname || "video.mp4", { type: req.file.mimetype }),
+      file: new File([audioBuffer], "audio.mp3", { type: "audio/mpeg" }),
       model: "whisper-large-v3",
       response_format: "text",
     });
