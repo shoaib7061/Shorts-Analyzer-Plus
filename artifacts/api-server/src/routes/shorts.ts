@@ -230,6 +230,35 @@ router.post("/shorts/analyze-video", upload.single("video"), async (req, res): P
   res.json(validated.data);
 });
 
+// POST /api/shorts/analyze-audio — accept pre-extracted audio (WAV/MP3) from browser, no ffmpeg needed
+router.post("/shorts/analyze-audio", upload.single("audio"), async (req, res): Promise<void> => {
+  if (!req.file) { res.status(400).json({ error: "No audio file uploaded." }); return; }
+  const topic = typeof req.body.topic === "string" ? req.body.topic : undefined;
+
+  let transcript: string;
+  try {
+    const transcription = await groq.audio.transcriptions.create({
+      file: new File([req.file.buffer], req.file.originalname || "audio.wav", { type: req.file.mimetype || "audio/wav" }),
+      model: "whisper-large-v3",
+      response_format: "text",
+    });
+    transcript = typeof transcription === "string" ? transcription : (transcription as { text: string }).text;
+    if (!transcript || transcript.length < 10) { res.status(400).json({ error: "Could not transcribe audio. Please ensure the video has clear speech." }); return; }
+  } catch (err) {
+    req.log.error(err, "Whisper transcription failed");
+    res.status(500).json({ error: getAIErrorMessage(err) });
+    return;
+  }
+
+  let raw: unknown;
+  try { raw = await runAnalysis(transcript, topic); }
+  catch (err) { req.log.error(err, "AI analysis failed"); res.status(500).json({ error: getAIErrorMessage(err) }); return; }
+
+  const validated = AnalyzeShortResponse.safeParse(raw);
+  if (!validated.success) { req.log.error({ error: validated.error.message }, "Validation failed"); res.status(500).json({ error: "Invalid AI response structure" }); return; }
+  res.json(validated.data);
+});
+
 // POST /api/shorts/generate-script — generate viral script for silent video
 router.post("/shorts/generate-script", async (req, res): Promise<void> => {
   const { description, topic } = req.body as { description?: string; topic?: string };

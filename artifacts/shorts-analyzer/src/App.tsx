@@ -34,14 +34,58 @@ type ShortAnalysis = {
 
 type GeneratedScript = { script: string; breakdown: string; hooks: string[] };
 
-type VideoStep = "uploading" | "extracting" | "transcribing" | "analyzing" | null;
+type VideoStep = "extracting" | "uploading" | "transcribing" | "analyzing" | null;
 
 const VIDEO_STEPS: { key: VideoStep; label: string; sub: string }[] = [
-  { key: "uploading",   label: "Uploading video",    sub: "Sending your file to the server" },
-  { key: "extracting",  label: "Extracting audio",   sub: "Stripping audio track with ffmpeg" },
-  { key: "transcribing",label: "Transcribing speech",sub: "Running Whisper AI on the audio" },
-  { key: "analyzing",   label: "Analyzing with AI",  sub: "Generating feedback and rewrite" },
+  { key: "extracting",   label: "Extracting audio",   sub: "Processing video locally in your browser" },
+  { key: "uploading",    label: "Uploading audio",     sub: "Sending ~2 MB to server — very fast" },
+  { key: "transcribing", label: "Transcribing speech", sub: "Running Whisper AI on the audio" },
+  { key: "analyzing",    label: "Analyzing with AI",   sub: "Generating feedback and rewrite" },
 ];
+
+// ---- Browser-side audio extraction (avoids uploading the large video file) ----
+function wavBlobFromAudioBuffer(buffer: AudioBuffer): Blob {
+  const numSamples = buffer.length;
+  const sampleRate = buffer.sampleRate;
+  const dataLength = numSamples * 2; // 16-bit mono
+  const ab = new ArrayBuffer(44 + dataLength);
+  const v = new DataView(ab);
+  const str = (o: number, s: string) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + dataLength, true);
+  str(8, "WAVE"); str(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, dataLength, true);
+  const ch = buffer.getChannelData(0);
+  let offset = 44;
+  for (let i = 0; i < numSamples; i++) {
+    const s = Math.max(-1, Math.min(1, ch[i]));
+    v.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    offset += 2;
+  }
+  return new Blob([ab], { type: "audio/wav" });
+}
+
+async function extractAudioInBrowser(file: File): Promise<Blob> {
+  const arrayBuffer = await file.arrayBuffer();
+  const audioCtx = new AudioContext();
+  let decoded: AudioBuffer;
+  try {
+    decoded = await audioCtx.decodeAudioData(arrayBuffer);
+  } finally {
+    audioCtx.close().catch(() => {});
+  }
+  const targetSR = 16000;
+  const length = Math.ceil(decoded.duration * targetSR);
+  const offline = new OfflineAudioContext(1, length, targetSR);
+  const src = offline.createBufferSource();
+  src.buffer = decoded;
+  src.connect(offline.destination);
+  src.start();
+  const rendered = await offline.startRendering();
+  return wavBlobFromAudioBuffer(rendered);
+}
 
 function getScoreColor(score: number) {
   if (score >= 80) return "text-emerald-500";
@@ -328,32 +372,46 @@ function Analyzer() {
 
     setVideoError(null);
     setVideoResult(null);
-    setVideoStep("uploading");
 
-    // Simulate progress steps
-    const t1 = setTimeout(() => setVideoStep("extracting"),   4000);
-    const t2 = setTimeout(() => setVideoStep("transcribing"), 15000);
-    const t3 = setTimeout(() => setVideoStep("analyzing"),    40000);
-    videoStepTimerRefs.current = [t1, t2, t3];
-
-    // 5-minute timeout
-    const timeout = setTimeout(() => abort.abort(), 5 * 60 * 1000);
+    // 3-minute total timeout
+    const timeout = setTimeout(() => abort.abort(), 3 * 60 * 1000);
 
     try {
+      // Step 1: Extract audio IN THE BROWSER (no large upload needed)
+      setVideoStep("extracting");
+      let audioBlob: Blob | null = null;
+      try {
+        audioBlob = await extractAudioInBrowser(videoFile);
+      } catch {
+        // Browser couldn't decode — fall back to server-side ffmpeg
+      }
+
+      // Step 2: Upload only the tiny audio file (~2 MB) or full video as fallback
+      setVideoStep("uploading");
       const formData = new FormData();
-      formData.append("video", videoFile);
       if (topic) formData.append("topic", topic);
-      const res = await fetch(`${import.meta.env.BASE_URL}api/shorts/analyze-video`, {
-        method: "POST",
-        body: formData,
-        signal: abort.signal,
-      });
+
+      let endpoint: string;
+      if (audioBlob) {
+        formData.append("audio", audioBlob, "audio.wav");
+        endpoint = `${import.meta.env.BASE_URL}api/shorts/analyze-audio`;
+      } else {
+        formData.append("video", videoFile);
+        endpoint = `${import.meta.env.BASE_URL}api/shorts/analyze-video`;
+      }
+
+      // Step 3 & 4 shown via timer while waiting for server
+      const t1 = setTimeout(() => setVideoStep("transcribing"), 3000);
+      const t2 = setTimeout(() => setVideoStep("analyzing"),    18000);
+      videoStepTimerRefs.current = [t1, t2];
+
+      const res = await fetch(endpoint, { method: "POST", body: formData, signal: abort.signal });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Analysis failed");
       setVideoResult(data as ShortAnalysis);
     } catch (err) {
       if ((err as Error).name === "AbortError") {
-        setVideoError("Request timed out. The video may be too long. Please try a shorter clip.");
+        setVideoError("Request timed out after 3 minutes. Please try a shorter clip or use the Script tab to paste your text directly.");
       } else {
         setVideoError(err instanceof Error ? err.message : "Something went wrong");
       }
@@ -463,7 +521,7 @@ function Analyzer() {
                     <div className="w-12 h-12 rounded-full bg-muted/50 flex items-center justify-center border border-border/50"><Upload className="w-6 h-6 text-muted-foreground" /></div>
                     <div className="text-center">
                       <p className="font-semibold">Drop your video here, or click to browse</p>
-                      <p className="text-sm text-muted-foreground mt-1">MP4, MOV, WebM — up to 200 MB</p>
+                      <p className="text-sm text-muted-foreground mt-1">MP4, MOV, WebM — any size</p>
                     </div>
                   </>
                 )}
