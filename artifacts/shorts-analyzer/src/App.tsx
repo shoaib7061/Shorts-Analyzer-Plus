@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { Switch, Route, Router as WouterRouter } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -12,8 +12,9 @@ import { Separator } from "@/components/ui/separator";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  Loader2, Zap, Target, TrendingUp, AlertTriangle,
-  CheckCircle2, XCircle, Copy, Check, Link, Upload, FileText, X
+  Loader2, Zap, Target, TrendingUp, AlertTriangle, CheckCircle2,
+  XCircle, Copy, Check, Link, Upload, FileText, X, Volume2, VolumeX,
+  EyeOff, Lightbulb
 } from "lucide-react";
 import { useAnalyzeShort, useAnalyzeShortFromUrl } from "@workspace/api-client-react";
 import NotFound from "@/pages/not-found";
@@ -31,6 +32,17 @@ type ShortAnalysis = {
   scriptBreakdown: string;
 };
 
+type GeneratedScript = { script: string; breakdown: string; hooks: string[] };
+
+type VideoStep = "uploading" | "extracting" | "transcribing" | "analyzing" | null;
+
+const VIDEO_STEPS: { key: VideoStep; label: string; sub: string }[] = [
+  { key: "uploading",   label: "Uploading video",    sub: "Sending your file to the server" },
+  { key: "extracting",  label: "Extracting audio",   sub: "Stripping audio track with ffmpeg" },
+  { key: "transcribing",label: "Transcribing speech",sub: "Running Whisper AI on the audio" },
+  { key: "analyzing",   label: "Analyzing with AI",  sub: "Generating feedback and rewrite" },
+];
+
 function getScoreColor(score: number) {
   if (score >= 80) return "text-emerald-500";
   if (score >= 60) return "text-amber-500";
@@ -39,14 +51,102 @@ function getScoreColor(score: number) {
 
 function getRatingBadgeProps(rating: "best" | "good" | "average" | "not_good") {
   switch (rating) {
-    case "best": return { className: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20 hover:bg-emerald-500/20", icon: <CheckCircle2 className="w-4 h-4 mr-1" /> };
-    case "good": return { className: "bg-teal-500/10 text-teal-500 border-teal-500/20 hover:bg-teal-500/20", icon: <CheckCircle2 className="w-4 h-4 mr-1" /> };
-    case "average": return { className: "bg-amber-500/10 text-amber-500 border-amber-500/20 hover:bg-amber-500/20", icon: <AlertTriangle className="w-4 h-4 mr-1" /> };
-    case "not_good": return { className: "bg-rose-500/10 text-rose-500 border-rose-500/20 hover:bg-rose-500/20", icon: <XCircle className="w-4 h-4 mr-1" /> };
+    case "best":     return { className: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20", icon: <CheckCircle2 className="w-4 h-4 mr-1" /> };
+    case "good":     return { className: "bg-teal-500/10 text-teal-500 border-teal-500/20",         icon: <CheckCircle2 className="w-4 h-4 mr-1" /> };
+    case "average":  return { className: "bg-amber-500/10 text-amber-500 border-amber-500/20",      icon: <AlertTriangle className="w-4 h-4 mr-1" /> };
+    case "not_good": return { className: "bg-rose-500/10 text-rose-500 border-rose-500/20",         icon: <XCircle className="w-4 h-4 mr-1" /> };
   }
 }
 
-function ResultsPanel({ result, copied, onCopy }: { result: ShortAnalysis; copied: boolean; onCopy: (text: string) => void }) {
+// --- TTS hook ---
+function useTTS() {
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const supported = typeof window !== "undefined" && "speechSynthesis" in window;
+
+  const speak = useCallback((text: string) => {
+    if (!supported) return;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "en-US";
+    utterance.rate = 0.95;
+    utterance.onstart = () => setIsSpeaking(true);
+    utterance.onend = () => setIsSpeaking(false);
+    utterance.onerror = () => setIsSpeaking(false);
+    window.speechSynthesis.speak(utterance);
+  }, [supported]);
+
+  const stop = useCallback(() => {
+    if (!supported) return;
+    window.speechSynthesis.cancel();
+    setIsSpeaking(false);
+  }, [supported]);
+
+  useEffect(() => () => { if (supported) window.speechSynthesis.cancel(); }, [supported]);
+
+  return { isSpeaking, speak, stop, supported };
+}
+
+// --- Shared components ---
+function ErrorBanner({ message }: { message: string }) {
+  return (
+    <div className="p-4 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive flex items-start gap-3">
+      <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+      <div>
+        <h4 className="font-semibold">Analysis Failed</h4>
+        <p className="text-sm opacity-90">{message}</p>
+      </div>
+    </div>
+  );
+}
+
+function SimpleLoading({ label, sub }: { label: string; sub?: string }) {
+  return (
+    <div className="w-full py-16 flex flex-col items-center gap-6 border border-border/40 rounded-xl bg-card/20">
+      <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20 animate-pulse">
+        <Zap className="w-8 h-8 text-primary animate-bounce" />
+      </div>
+      <div className="text-center">
+        <h3 className="text-xl font-bold">{label}</h3>
+        {sub && <p className="text-muted-foreground mt-1">{sub}</p>}
+      </div>
+    </div>
+  );
+}
+
+function VideoProgress({ step }: { step: VideoStep }) {
+  return (
+    <div className="w-full py-10 flex flex-col items-center gap-8 border border-border/40 rounded-xl bg-card/20 px-6">
+      <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20 animate-pulse">
+        <Zap className="w-8 h-8 text-primary animate-bounce" />
+      </div>
+      <div className="w-full max-w-sm flex flex-col gap-3">
+        {VIDEO_STEPS.map((s, i) => {
+          const stepIdx = VIDEO_STEPS.findIndex((x) => x.key === step);
+          const isDone = i < stepIdx;
+          const isActive = s.key === step;
+          return (
+            <div key={s.key} className={`flex items-center gap-3 p-3 rounded-lg transition-all ${isActive ? "bg-primary/10 border border-primary/20" : isDone ? "opacity-50" : "opacity-30"}`}>
+              <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${isDone ? "bg-emerald-500" : isActive ? "bg-primary animate-pulse" : "bg-muted"}`}>
+                {isDone ? <Check className="w-3 h-3 text-white" /> : <span className="text-xs font-bold text-white">{i + 1}</span>}
+              </div>
+              <div>
+                <p className={`text-sm font-semibold ${isActive ? "text-primary" : "text-foreground"}`}>{s.label}</p>
+                {isActive && <p className="text-xs text-muted-foreground">{s.sub}</p>}
+              </div>
+              {isActive && <Loader2 className="w-4 h-4 ml-auto text-primary animate-spin" />}
+            </div>
+          );
+        })}
+      </div>
+      <p className="text-xs text-muted-foreground">This can take 30–90 seconds for longer videos</p>
+    </div>
+  );
+}
+
+// --- Results panel for analysis ---
+function ResultsPanel({ result, copied, onCopy }: { result: ShortAnalysis; copied: boolean; onCopy: (t: string) => void }) {
+  const { isSpeaking, speak, stop, supported } = useTTS();
+
   return (
     <div className="flex flex-col gap-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -55,11 +155,9 @@ function ResultsPanel({ result, copied, onCopy }: { result: ShortAnalysis; copie
           <CardHeader className="pb-2">
             <CardTitle className="text-muted-foreground text-sm uppercase tracking-wider font-semibold">Overall Score</CardTitle>
           </CardHeader>
-          <CardContent className="flex flex-col items-start">
+          <CardContent>
             <div className="flex items-baseline gap-1">
-              <span className={`text-6xl font-black tracking-tighter ${getScoreColor(result.overallScore)}`}>
-                {result.overallScore}
-              </span>
+              <span className={`text-6xl font-black tracking-tighter ${getScoreColor(result.overallScore)}`}>{result.overallScore}</span>
               <span className="text-xl text-muted-foreground font-semibold">/100</span>
             </div>
             <p className="text-sm font-medium mt-2">{result.overallVerdict}</p>
@@ -70,11 +168,10 @@ function ResultsPanel({ result, copied, onCopy }: { result: ShortAnalysis; copie
           <CardHeader className="pb-2 flex flex-row items-center justify-between">
             <CardTitle className="text-muted-foreground text-sm uppercase tracking-wider font-semibold">Hook Analysis</CardTitle>
             {(() => {
-              const badgeProps = getRatingBadgeProps(result.hook.rating);
+              const p = getRatingBadgeProps(result.hook.rating);
               return (
-                <Badge variant="outline" className={`capitalize px-3 py-1 ${badgeProps.className}`}>
-                  {badgeProps.icon}
-                  {result.hook.rating.replace("_", " ")}
+                <Badge variant="outline" className={`capitalize px-3 py-1 ${p.className}`}>
+                  {p.icon}{result.hook.rating.replace("_", " ")}
                 </Badge>
               );
             })()}
@@ -88,37 +185,21 @@ function ResultsPanel({ result, copied, onCopy }: { result: ShortAnalysis; copie
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Card className="bg-emerald-500/5 border-emerald-500/10">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-emerald-500">
-              <CheckCircle2 className="w-5 h-5" />
-              Strengths
-            </CardTitle>
-          </CardHeader>
+          <CardHeader><CardTitle className="flex items-center gap-2 text-emerald-500"><CheckCircle2 className="w-5 h-5" />Strengths</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-4">
             {result.strengths.map((item, i) => (
-              <div key={i} className="space-y-1">
-                <h5 className="font-semibold text-emerald-400">{item.title}</h5>
-                <p className="text-sm text-muted-foreground">{item.description}</p>
-              </div>
+              <div key={i}><h5 className="font-semibold text-emerald-400">{item.title}</h5><p className="text-sm text-muted-foreground">{item.description}</p></div>
             ))}
           </CardContent>
         </Card>
-
         <Card className="bg-rose-500/5 border-rose-500/10">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-rose-500">
-              <AlertTriangle className="w-5 h-5" />
-              Weak Points
-            </CardTitle>
-          </CardHeader>
+          <CardHeader><CardTitle className="flex items-center gap-2 text-rose-500"><AlertTriangle className="w-5 h-5" />Weak Points</CardTitle></CardHeader>
           <CardContent className="flex flex-col gap-4">
             {result.weakPoints.map((item, i) => (
               <div key={i} className="space-y-2">
                 <h5 className="font-semibold text-rose-400">{item.title}</h5>
                 <p className="text-sm text-muted-foreground">{item.description}</p>
-                <div className="text-sm bg-rose-500/10 text-rose-300 p-2 rounded-md border border-rose-500/20">
-                  <span className="font-semibold">Fix: </span>{item.suggestion}
-                </div>
+                <div className="text-sm bg-rose-500/10 text-rose-300 p-2 rounded-md border border-rose-500/20"><span className="font-semibold">Fix: </span>{item.suggestion}</div>
               </div>
             ))}
           </CardContent>
@@ -126,23 +207,13 @@ function ResultsPanel({ result, copied, onCopy }: { result: ShortAnalysis; copie
       </div>
 
       <Card className="bg-primary/5 border-primary/10">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-primary">
-            <TrendingUp className="w-5 h-5" />
-            Actionable Improvements
-          </CardTitle>
-        </CardHeader>
+        <CardHeader><CardTitle className="flex items-center gap-2 text-primary"><TrendingUp className="w-5 h-5" />Actionable Improvements</CardTitle></CardHeader>
         <CardContent>
           <ul className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {result.improvements.map((item, i) => (
               <li key={i} className="flex items-start gap-3 bg-card/50 p-4 rounded-lg border border-border/50">
-                <div className="w-6 h-6 rounded-full bg-primary/20 text-primary flex items-center justify-center shrink-0 mt-0.5">
-                  <span className="text-xs font-bold">{i + 1}</span>
-                </div>
-                <div>
-                  <h5 className="font-semibold text-foreground">{item.area}</h5>
-                  <p className="text-sm text-muted-foreground mt-1">{item.tip}</p>
-                </div>
+                <div className="w-6 h-6 rounded-full bg-primary/20 text-primary flex items-center justify-center shrink-0 mt-0.5"><span className="text-xs font-bold">{i + 1}</span></div>
+                <div><h5 className="font-semibold">{item.area}</h5><p className="text-sm text-muted-foreground mt-1">{item.tip}</p></div>
               </li>
             ))}
           </ul>
@@ -151,85 +222,91 @@ function ResultsPanel({ result, copied, onCopy }: { result: ShortAnalysis; copie
 
       <Separator className="opacity-50" />
 
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div>
-            <h3 className="text-2xl font-bold flex items-center gap-2">
-              <Zap className="w-6 h-6 text-primary" />
-              The Optimized Script
-            </h3>
-            <p className="text-muted-foreground mt-1">A higher-retention rewrite based on the analysis.</p>
-          </div>
-          <Button variant="outline" className="bg-card/50" onClick={() => onCopy(result.improvedScript)}>
-            {copied ? (
-              <><Check className="w-4 h-4 mr-2 text-emerald-500" />Copied</>
-            ) : (
-              <><Copy className="w-4 h-4 mr-2" />Copy Script</>
-            )}
+      <OptimizedScriptBlock
+        script={result.improvedScript}
+        breakdown={result.scriptBreakdown}
+        copied={copied}
+        onCopy={onCopy}
+        isSpeaking={isSpeaking}
+        onSpeak={() => isSpeaking ? stop() : speak(result.improvedScript)}
+        ttsSupported={supported}
+      />
+    </div>
+  );
+}
+
+function OptimizedScriptBlock({
+  script, breakdown, copied, onCopy, isSpeaking, onSpeak, ttsSupported,
+  title = "The Optimized Script", subtitle = "A higher-retention rewrite based on the analysis."
+}: {
+  script: string; breakdown: string; copied: boolean; onCopy: (t: string) => void;
+  isSpeaking: boolean; onSpeak: () => void; ttsSupported: boolean;
+  title?: string; subtitle?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div>
+          <h3 className="text-2xl font-bold flex items-center gap-2"><Zap className="w-6 h-6 text-primary" />{title}</h3>
+          <p className="text-muted-foreground mt-1">{subtitle}</p>
+        </div>
+        <div className="flex gap-2">
+          {ttsSupported && (
+            <Button variant="outline" className="bg-card/50" onClick={onSpeak}>
+              {isSpeaking ? <><VolumeX className="w-4 h-4 mr-2" />Stop</> : <><Volume2 className="w-4 h-4 mr-2" />Read Aloud</>}
+            </Button>
+          )}
+          <Button variant="outline" className="bg-card/50" onClick={() => onCopy(script)}>
+            {copied ? <><Check className="w-4 h-4 mr-2 text-emerald-500" />Copied</> : <><Copy className="w-4 h-4 mr-2" />Copy</>}
           </Button>
         </div>
-
-        <div className="relative group">
-          <div className="absolute -inset-1 bg-gradient-to-r from-primary/20 to-primary/0 rounded-xl blur opacity-25 group-hover:opacity-50 transition duration-1000 group-hover:duration-200" />
-          <div className="relative bg-card/80 border border-primary/20 rounded-xl p-6 md:p-8 font-mono text-base md:text-lg leading-relaxed whitespace-pre-wrap shadow-2xl">
-            {result.improvedScript}
-          </div>
+      </div>
+      <div className="relative group">
+        <div className="absolute -inset-1 bg-gradient-to-r from-primary/20 to-primary/0 rounded-xl blur opacity-25 group-hover:opacity-50 transition duration-1000 group-hover:duration-200" />
+        <div className="relative bg-card/80 border border-primary/20 rounded-xl p-6 md:p-8 font-mono text-base leading-relaxed whitespace-pre-wrap shadow-2xl">
+          {script}
         </div>
-
-        <Card className="mt-4 bg-card/40 border-border/40">
-          <CardHeader>
-            <CardTitle className="text-lg">Why this works better</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-muted-foreground leading-relaxed">{result.scriptBreakdown}</p>
-          </CardContent>
+      </div>
+      {breakdown && (
+        <Card className="mt-2 bg-card/40 border-border/40">
+          <CardHeader><CardTitle className="text-lg">Why this works</CardTitle></CardHeader>
+          <CardContent><p className="text-muted-foreground leading-relaxed">{breakdown}</p></CardContent>
         </Card>
-      </div>
+      )}
     </div>
   );
 }
 
-function LoadingState({ label }: { label: string }) {
-  return (
-    <div className="w-full py-16 flex flex-col items-center justify-center gap-6 border border-border/40 rounded-xl bg-card/20">
-      <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20 animate-pulse">
-        <Zap className="w-8 h-8 text-primary animate-bounce" />
-      </div>
-      <div className="text-center space-y-2">
-        <h3 className="text-xl font-bold">{label}</h3>
-        <p className="text-muted-foreground">Analyzing hooks, pacing, and retention loops.</p>
-      </div>
-    </div>
-  );
-}
-
-function ErrorBanner({ message }: { message: string }) {
-  return (
-    <div className="p-4 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive flex items-start gap-3 mt-2">
-      <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
-      <div>
-        <h4 className="font-semibold">Analysis Failed</h4>
-        <p className="text-sm opacity-90">{message}</p>
-      </div>
-    </div>
-  );
-}
-
+// --- Main Analyzer component ---
 function Analyzer() {
   const [topic, setTopic] = useState("");
   const [copied, setCopied] = useState(false);
 
+  // Script tab
   const [script, setScript] = useState("");
+  const scriptMutation = useAnalyzeShort();
+
+  // URL tab
   const [youtubeUrl, setYoutubeUrl] = useState("");
+  const urlMutation = useAnalyzeShortFromUrl();
+
+  // Video upload tab
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [videoResult, setVideoResult] = useState<ShortAnalysis | null>(null);
   const [videoError, setVideoError] = useState<string | null>(null);
-  const [videoLoading, setVideoLoading] = useState(false);
+  const [videoStep, setVideoStep] = useState<VideoStep>(null);
+  const videoAbortRef = useRef<AbortController | null>(null);
+  const videoStepTimerRefs = useRef<ReturnType<typeof setTimeout>[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const scriptMutation = useAnalyzeShort();
-  const urlMutation = useAnalyzeShortFromUrl();
+  // Silent video tab
+  const [silentDesc, setSilentDesc] = useState("");
+  const [silentResult, setSilentResult] = useState<GeneratedScript | null>(null);
+  const [silentError, setSilentError] = useState<string | null>(null);
+  const [silentLoading, setSilentLoading] = useState(false);
+
+  const { isSpeaking: silentSpeaking, speak: silentSpeak, stop: silentStop, supported: ttsSupported } = useTTS();
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -237,11 +314,31 @@ function Analyzer() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  function clearVideoStepTimers() {
+    videoStepTimerRefs.current.forEach(clearTimeout);
+    videoStepTimerRefs.current = [];
+  }
+
   const handleVideoAnalyze = async () => {
     if (!videoFile) return;
+    clearVideoStepTimers();
+    videoAbortRef.current?.abort();
+    const abort = new AbortController();
+    videoAbortRef.current = abort;
+
     setVideoError(null);
     setVideoResult(null);
-    setVideoLoading(true);
+    setVideoStep("uploading");
+
+    // Simulate progress steps
+    const t1 = setTimeout(() => setVideoStep("extracting"),   4000);
+    const t2 = setTimeout(() => setVideoStep("transcribing"), 15000);
+    const t3 = setTimeout(() => setVideoStep("analyzing"),    40000);
+    videoStepTimerRefs.current = [t1, t2, t3];
+
+    // 5-minute timeout
+    const timeout = setTimeout(() => abort.abort(), 5 * 60 * 1000);
+
     try {
       const formData = new FormData();
       formData.append("video", videoFile);
@@ -249,50 +346,56 @@ function Analyzer() {
       const res = await fetch(`${import.meta.env.BASE_URL}api/shorts/analyze-video`, {
         method: "POST",
         body: formData,
+        signal: abort.signal,
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Analysis failed");
       setVideoResult(data as ShortAnalysis);
     } catch (err) {
-      setVideoError(err instanceof Error ? err.message : "Something went wrong");
+      if ((err as Error).name === "AbortError") {
+        setVideoError("Request timed out. The video may be too long. Please try a shorter clip.");
+      } else {
+        setVideoError(err instanceof Error ? err.message : "Something went wrong");
+      }
     } finally {
-      setVideoLoading(false);
+      clearVideoStepTimers();
+      clearTimeout(timeout);
+      setVideoStep(null);
     }
   };
 
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-    const file = e.dataTransfer.files[0];
-    if (file && file.type.startsWith("video/")) {
-      setVideoFile(file);
-      setVideoResult(null);
-      setVideoError(null);
-    }
-  };
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setVideoFile(file);
-      setVideoResult(null);
-      setVideoError(null);
+  const handleSilentGenerate = async () => {
+    if (silentDesc.trim().length < 10) return;
+    setSilentError(null);
+    setSilentResult(null);
+    setSilentLoading(true);
+    try {
+      const res = await fetch(`${import.meta.env.BASE_URL}api/shorts/generate-script`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ description: silentDesc, topic: topic || undefined }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Generation failed");
+      setSilentResult(data as GeneratedScript);
+    } catch (err) {
+      setSilentError(err instanceof Error ? err.message : "Something went wrong");
+    } finally {
+      setSilentLoading(false);
     }
   };
 
   const topicInput = (
-    <div className="flex flex-col md:flex-row gap-4 items-end">
-      <div className="flex-1 flex flex-col gap-2 w-full">
-        <Label htmlFor="topic" className="text-base font-semibold text-muted-foreground">Topic / Niche (Optional)</Label>
-        <Input
-          id="topic"
-          placeholder="e.g., Tech review, Finance, Gaming..."
-          className="bg-card/50 border-border/50 focus:border-primary/50"
-          value={topic}
-          onChange={(e) => setTopic(e.target.value)}
-        />
-      </div>
+    <div className="flex-1 flex flex-col gap-2 w-full">
+      <Label htmlFor="topic" className="text-base font-semibold text-muted-foreground">Topic / Niche (Optional)</Label>
+      <Input id="topic" placeholder="e.g., Tech review, Finance, Gaming..." className="bg-card/50 border-border/50 focus:border-primary/50" value={topic} onChange={(e) => setTopic(e.target.value)} />
     </div>
+  );
+
+  const analyzeBtn = (disabled: boolean, pending: boolean, onPress: () => void, label = "Analyze") => (
+    <Button size="lg" className="w-full md:w-auto md:self-end px-8 h-10 font-semibold text-primary-foreground" disabled={disabled} onClick={onPress}>
+      {pending ? <><Loader2 className="w-5 h-5 mr-2 animate-spin" />Processing...</> : <><Target className="w-5 h-5 mr-2" />{label}</>}
+    </Button>
   );
 
   return (
@@ -302,160 +405,141 @@ function Analyzer() {
           <div className="w-10 h-10 bg-primary/10 rounded-xl flex items-center justify-center border border-primary/20">
             <Zap className="w-5 h-5 text-primary" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">Shorts Analyzer</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Shorts Analyzer</h1>
         </div>
         <p className="text-muted-foreground text-lg max-w-2xl">
-          Upload a video, paste a YouTube link, or type your script. Get a brutally honest AI breakdown of your hook, pacing, and retention killers — plus an optimized rewrite.
+          Upload a video, paste a YouTube link, or type your script. Get brutally honest AI feedback plus a viral rewrite.
         </p>
       </header>
 
       <main className="w-full max-w-4xl px-6 pb-24 flex flex-col gap-8">
-        <Tabs defaultValue="url" className="w-full">
-          <TabsList className="grid w-full grid-cols-3 mb-6">
-            <TabsTrigger value="url" className="flex items-center gap-2">
-              <Link className="w-4 h-4" />
-              YouTube URL
-            </TabsTrigger>
-            <TabsTrigger value="video" className="flex items-center gap-2">
-              <Upload className="w-4 h-4" />
-              Upload Video
-            </TabsTrigger>
-            <TabsTrigger value="script" className="flex items-center gap-2">
-              <FileText className="w-4 h-4" />
-              Paste Script
-            </TabsTrigger>
+        <Tabs defaultValue="video" className="w-full">
+          <TabsList className="grid w-full grid-cols-4 mb-6">
+            <TabsTrigger value="url"    className="flex items-center gap-1.5 text-xs sm:text-sm"><Link className="w-4 h-4" /><span className="hidden sm:inline">YouTube </span>URL</TabsTrigger>
+            <TabsTrigger value="video"  className="flex items-center gap-1.5 text-xs sm:text-sm"><Upload className="w-4 h-4" />Upload</TabsTrigger>
+            <TabsTrigger value="script" className="flex items-center gap-1.5 text-xs sm:text-sm"><FileText className="w-4 h-4" />Script</TabsTrigger>
+            <TabsTrigger value="silent" className="flex items-center gap-1.5 text-xs sm:text-sm"><EyeOff className="w-4 h-4" />Silent</TabsTrigger>
           </TabsList>
 
-          {/* YouTube URL Tab */}
+          {/* --- YouTube URL Tab --- */}
           <TabsContent value="url" className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
-              <Label htmlFor="youtube-url" className="text-base font-semibold">YouTube Shorts URL</Label>
-              <Input
-                id="youtube-url"
-                placeholder="https://www.youtube.com/shorts/..."
-                className="bg-card/50 border-border/50 focus:border-primary/50 text-base h-12"
-                value={youtubeUrl}
-                onChange={(e) => setYoutubeUrl(e.target.value)}
-              />
+              <Label htmlFor="yt-url" className="text-base font-semibold">YouTube Shorts URL</Label>
+              <Input id="yt-url" placeholder="https://www.youtube.com/shorts/..." className="bg-card/50 border-border/50 focus:border-primary/50 h-12 text-base" value={youtubeUrl} onChange={(e) => setYoutubeUrl(e.target.value)} />
               <p className="text-xs text-muted-foreground">Works with public videos that have auto-generated or manual captions.</p>
             </div>
             {topicInput}
-            <Button
-              size="lg"
-              className="w-full md:w-auto md:self-end px-8 h-10 font-semibold tracking-wide text-primary-foreground"
-              disabled={!youtubeUrl.trim() || urlMutation.isPending}
-              onClick={() => urlMutation.mutate({ data: { youtubeUrl, topic: topic || null } })}
-            >
-              {urlMutation.isPending ? (
-                <><Loader2 className="w-5 h-5 mr-2 animate-spin" />Fetching & Analyzing...</>
-              ) : (
-                <><Target className="w-5 h-5 mr-2" />Analyze Video</>
-              )}
-            </Button>
-            {urlMutation.isError && (
-              <ErrorBanner message={(urlMutation.error as { error?: string })?.error || "Could not analyze the video. Make sure it's a public YouTube Short with captions."} />
-            )}
-            {urlMutation.isPending && <LoadingState label="Fetching transcript & analyzing..." />}
-            {urlMutation.data && !urlMutation.isPending && (
-              <ResultsPanel result={urlMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} />
-            )}
+            {analyzeBtn(!youtubeUrl.trim() || urlMutation.isPending, urlMutation.isPending, () => urlMutation.mutate({ data: { youtubeUrl, topic: topic || null } }), "Analyze Video")}
+            {urlMutation.isError && <ErrorBanner message={(urlMutation.error as { error?: string })?.error ?? "Could not analyze the video."} />}
+            {urlMutation.isPending && <SimpleLoading label="Fetching transcript & analyzing..." sub="This usually takes 10–30 seconds." />}
+            {urlMutation.data && !urlMutation.isPending && <ResultsPanel result={urlMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} />}
           </TabsContent>
 
-          {/* Upload Video Tab */}
+          {/* --- Upload Video Tab --- */}
           <TabsContent value="video" className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
               <Label className="text-base font-semibold">Video File</Label>
               <div
-                className={`relative border-2 border-dashed rounded-xl p-10 flex flex-col items-center justify-center gap-4 cursor-pointer transition-colors ${isDragging ? "border-primary bg-primary/5" : "border-border/50 hover:border-primary/40 hover:bg-card/30"} ${videoFile ? "border-primary/30 bg-primary/5" : ""}`}
+                className={`relative border-2 border-dashed rounded-xl p-10 flex flex-col items-center gap-4 cursor-pointer transition-colors ${isDragging ? "border-primary bg-primary/5" : "border-border/50 hover:border-primary/40 hover:bg-card/30"} ${videoFile ? "border-primary/30 bg-primary/5" : ""}`}
                 onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
                 onDragLeave={() => setIsDragging(false)}
-                onDrop={handleDrop}
+                onDrop={(e) => { e.preventDefault(); setIsDragging(false); const f = e.dataTransfer.files[0]; if (f?.type.startsWith("video/")) { setVideoFile(f); setVideoResult(null); setVideoError(null); } }}
                 onClick={() => fileInputRef.current?.click()}
               >
-                <input ref={fileInputRef} type="file" accept="video/*" className="hidden" onChange={handleFileChange} />
+                <input ref={fileInputRef} type="file" accept="video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) { setVideoFile(f); setVideoResult(null); setVideoError(null); } }} />
                 {videoFile ? (
                   <>
-                    <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20">
-                      <CheckCircle2 className="w-6 h-6 text-primary" />
-                    </div>
+                    <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20"><CheckCircle2 className="w-6 h-6 text-primary" /></div>
                     <div className="text-center">
-                      <p className="font-semibold text-foreground">{videoFile.name}</p>
+                      <p className="font-semibold">{videoFile.name}</p>
                       <p className="text-sm text-muted-foreground mt-1">{(videoFile.size / (1024 * 1024)).toFixed(1)} MB</p>
                     </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-muted-foreground hover:text-foreground"
-                      onClick={(e) => { e.stopPropagation(); setVideoFile(null); setVideoResult(null); setVideoError(null); }}
-                    >
+                    <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={(e) => { e.stopPropagation(); setVideoFile(null); setVideoResult(null); setVideoError(null); }}>
                       <X className="w-4 h-4 mr-1" />Remove
                     </Button>
                   </>
                 ) : (
                   <>
-                    <div className="w-12 h-12 rounded-full bg-muted/50 flex items-center justify-center border border-border/50">
-                      <Upload className="w-6 h-6 text-muted-foreground" />
-                    </div>
+                    <div className="w-12 h-12 rounded-full bg-muted/50 flex items-center justify-center border border-border/50"><Upload className="w-6 h-6 text-muted-foreground" /></div>
                     <div className="text-center">
-                      <p className="font-semibold text-foreground">Drop your video here, or click to browse</p>
-                      <p className="text-sm text-muted-foreground mt-1">MP4, MOV, WebM — up to 100MB</p>
+                      <p className="font-semibold">Drop your video here, or click to browse</p>
+                      <p className="text-sm text-muted-foreground mt-1">MP4, MOV, WebM — up to 200 MB</p>
                     </div>
                   </>
                 )}
               </div>
-              <p className="text-xs text-muted-foreground">The audio will be transcribed using Whisper AI, then analyzed.</p>
+              <p className="text-xs text-muted-foreground">Audio is extracted and transcribed with Whisper, then analyzed by AI. Takes 30–90 seconds.</p>
             </div>
             {topicInput}
-            <Button
-              size="lg"
-              className="w-full md:w-auto md:self-end px-8 h-10 font-semibold tracking-wide text-primary-foreground"
-              disabled={!videoFile || videoLoading}
-              onClick={handleVideoAnalyze}
-            >
-              {videoLoading ? (
-                <><Loader2 className="w-5 h-5 mr-2 animate-spin" />Transcribing & Analyzing...</>
-              ) : (
-                <><Target className="w-5 h-5 mr-2" />Analyze Video</>
-              )}
-            </Button>
+            {analyzeBtn(!videoFile || !!videoStep, !!videoStep, handleVideoAnalyze, "Analyze Video")}
             {videoError && <ErrorBanner message={videoError} />}
-            {videoLoading && <LoadingState label="Transcribing audio & analyzing..." />}
-            {videoResult && !videoLoading && (
-              <ResultsPanel result={videoResult} copied={copied} onCopy={copyToClipboard} />
-            )}
+            {videoStep && <VideoProgress step={videoStep} />}
+            {videoResult && !videoStep && <ResultsPanel result={videoResult} copied={copied} onCopy={copyToClipboard} />}
           </TabsContent>
 
-          {/* Paste Script Tab */}
+          {/* --- Paste Script Tab --- */}
           <TabsContent value="script" className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
               <Label htmlFor="script" className="text-base font-semibold">Your Script</Label>
+              <Textarea id="script" placeholder="Paste your script here... (minimum 10 characters)" className="min-h-[200px] resize-y text-base p-4 bg-card/50 border-border/50 focus:border-primary/50 font-mono" value={script} onChange={(e) => setScript(e.target.value)} />
+            </div>
+            {topicInput}
+            {analyzeBtn(script.length < 10 || scriptMutation.isPending, scriptMutation.isPending, () => scriptMutation.mutate({ data: { script, topic: topic || null } }), "Analyze Script")}
+            {scriptMutation.isError && <ErrorBanner message={(scriptMutation.error as { error?: string })?.error ?? "Something went wrong."} />}
+            {scriptMutation.isPending && <SimpleLoading label="Analyzing your script..." sub="Usually takes 10–20 seconds." />}
+            {scriptMutation.data && !scriptMutation.isPending && <ResultsPanel result={scriptMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} />}
+          </TabsContent>
+
+          {/* --- Silent Video Tab --- */}
+          <TabsContent value="silent" className="flex flex-col gap-4">
+            <Card className="bg-primary/5 border-primary/10 p-4">
+              <div className="flex items-start gap-3">
+                <Lightbulb className="w-5 h-5 text-primary shrink-0 mt-0.5" />
+                <p className="text-sm text-muted-foreground">Have a silent video with no voiceover? Describe what happens in it and the AI will write the perfect viral script for you to record.</p>
+              </div>
+            </Card>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="silent-desc" className="text-base font-semibold">What's in your video?</Label>
               <Textarea
-                id="script"
-                placeholder="Paste your script here... (minimum 10 characters)"
-                className="min-h-[200px] resize-y text-base p-4 bg-card/50 border-border/50 focus:border-primary/50 transition-colors font-mono"
-                value={script}
-                onChange={(e) => setScript(e.target.value)}
+                id="silent-desc"
+                placeholder={"Example: I'm showing a timelapse of me building a PC from scratch. The video shows unboxing components, cable management, and first boot..."}
+                className="min-h-[160px] resize-y text-base p-4 bg-card/50 border-border/50 focus:border-primary/50"
+                value={silentDesc}
+                onChange={(e) => { setSilentDesc(e.target.value); setSilentResult(null); setSilentError(null); }}
               />
             </div>
             {topicInput}
-            <Button
-              size="lg"
-              className="w-full md:w-auto md:self-end px-8 h-10 font-semibold tracking-wide text-primary-foreground"
-              disabled={script.length < 10 || scriptMutation.isPending}
-              onClick={() => scriptMutation.mutate({ data: { script, topic: topic || null } })}
-            >
-              {scriptMutation.isPending ? (
-                <><Loader2 className="w-5 h-5 mr-2 animate-spin" />Analyzing...</>
-              ) : (
-                <><Target className="w-5 h-5 mr-2" />Analyze Script</>
-              )}
-            </Button>
-            {scriptMutation.isError && (
-              <ErrorBanner message={(scriptMutation.error as { error?: string })?.error || "Something went wrong while analyzing the script. Please try again."} />
-            )}
-            {scriptMutation.isPending && <LoadingState label="Decoding your script..." />}
-            {scriptMutation.data && !scriptMutation.isPending && (
-              <ResultsPanel result={scriptMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} />
+            {analyzeBtn(silentDesc.trim().length < 10 || silentLoading, silentLoading, handleSilentGenerate, "Generate Script")}
+            {silentError && <ErrorBanner message={silentError} />}
+            {silentLoading && <SimpleLoading label="Crafting your viral script..." sub="AI is writing the perfect hook and structure." />}
+            {silentResult && !silentLoading && (
+              <div className="flex flex-col gap-6 animate-in fade-in slide-in-from-bottom-4 duration-700">
+                {silentResult.hooks.length > 0 && (
+                  <Card className="bg-amber-500/5 border-amber-500/10">
+                    <CardHeader><CardTitle className="flex items-center gap-2 text-amber-500"><Lightbulb className="w-5 h-5" />Alternative Hook Ideas</CardTitle></CardHeader>
+                    <CardContent className="flex flex-col gap-2">
+                      {silentResult.hooks.map((hook, i) => (
+                        <div key={i} className="flex items-start gap-3 p-3 bg-card/50 rounded-lg border border-border/50">
+                          <div className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-500 flex items-center justify-center shrink-0 text-xs font-bold">{i + 1}</div>
+                          <p className="text-sm">{hook}</p>
+                        </div>
+                      ))}
+                    </CardContent>
+                  </Card>
+                )}
+                <Separator className="opacity-50" />
+                <OptimizedScriptBlock
+                  script={silentResult.script}
+                  breakdown={silentResult.breakdown}
+                  copied={copied}
+                  onCopy={copyToClipboard}
+                  isSpeaking={silentSpeaking}
+                  onSpeak={() => silentSpeaking ? silentStop() : silentSpeak(silentResult.script)}
+                  ttsSupported={ttsSupported}
+                  title="Your Generated Script"
+                  subtitle="Record this over your video for maximum retention."
+                />
+              </div>
             )}
           </TabsContent>
         </Tabs>
@@ -465,15 +549,10 @@ function Analyzer() {
 }
 
 function Router() {
-  return (
-    <Switch>
-      <Route path="/" component={Analyzer} />
-      <Route component={NotFound} />
-    </Switch>
-  );
+  return <Switch><Route path="/" component={Analyzer} /><Route component={NotFound} /></Switch>;
 }
 
-function App() {
+export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
@@ -485,5 +564,3 @@ function App() {
     </QueryClientProvider>
   );
 }
-
-export default App;
