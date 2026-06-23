@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Loader2, Zap, Target, TrendingUp, AlertTriangle, CheckCircle2,
   XCircle, Copy, Check, Link, Upload, FileText, X, Volume2, VolumeX,
-  EyeOff, Lightbulb, Eye, Heart, MessageCircle, BarChart3, Calendar
+  EyeOff, Lightbulb
 } from "lucide-react";
 import { useAnalyzeShort, useAnalyzeShortFromUrl } from "@workspace/api-client-react";
 import NotFound from "@/pages/not-found";
@@ -30,105 +30,18 @@ type ShortAnalysis = {
   improvements: { area: string; tip: string }[];
   improvedScript: string;
   scriptBreakdown: string;
-  videoStats?: VideoStats | null;
-};
-
-type VideoStats = {
-  available: boolean;
-  title?: string;
-  channel?: string;
-  views?: string;
-  likes?: string | null;
-  comments?: string | null;
-  publishedAt?: string;
-  thumbnail?: string | null;
 };
 
 type GeneratedScript = { script: string; breakdown: string; hooks: string[] };
 
-function extractVideoId(url: string): string | null {
-  try {
-    const parsed = new URL(url);
-    if (parsed.hostname === "youtu.be") return parsed.pathname.slice(1).split("?")[0];
-    if (parsed.hostname.includes("youtube.com")) {
-      const m = parsed.pathname.match(/\/shorts\/([^/?]+)/);
-      if (m) return m[1];
-      return parsed.searchParams.get("v");
-    }
-    return null;
-  } catch { return null; }
-}
-
-function fmtNum(n: string | null | undefined): string {
-  if (!n) return "—";
-  const num = Number(n);
-  if (num >= 1_000_000) return (num / 1_000_000).toFixed(1) + "M";
-  if (num >= 1_000) return (num / 1_000).toFixed(1) + "K";
-  return num.toLocaleString();
-}
-
-function timeAgo(iso: string): string {
-  const diff = Date.now() - new Date(iso).getTime();
-  const d = Math.floor(diff / 86400000);
-  if (d < 1) return "today";
-  if (d === 1) return "yesterday";
-  if (d < 30) return `${d} days ago`;
-  if (d < 365) return `${Math.floor(d / 30)} months ago`;
-  return `${Math.floor(d / 365)} years ago`;
-}
-
-type VideoStep = "extracting" | "uploading" | "transcribing" | "analyzing" | null;
+type VideoStep = "uploading" | "extracting" | "transcribing" | "analyzing" | null;
 
 const VIDEO_STEPS: { key: VideoStep; label: string; sub: string }[] = [
-  { key: "extracting",   label: "Extracting audio",   sub: "Processing video locally in your browser" },
-  { key: "uploading",    label: "Uploading audio",     sub: "Sending ~2 MB to server — very fast" },
-  { key: "transcribing", label: "Transcribing speech", sub: "Running Whisper AI on the audio" },
-  { key: "analyzing",    label: "Analyzing with AI",   sub: "Generating feedback and rewrite" },
+  { key: "uploading",   label: "Uploading video",    sub: "Sending your file to the server" },
+  { key: "extracting",  label: "Extracting audio",   sub: "Stripping audio track with ffmpeg" },
+  { key: "transcribing",label: "Transcribing speech",sub: "Running Whisper AI on the audio" },
+  { key: "analyzing",   label: "Analyzing with AI",  sub: "Generating feedback and rewrite" },
 ];
-
-// ---- Browser-side audio extraction (avoids uploading the large video file) ----
-function wavBlobFromAudioBuffer(buffer: AudioBuffer): Blob {
-  const numSamples = buffer.length;
-  const sampleRate = buffer.sampleRate;
-  const dataLength = numSamples * 2; // 16-bit mono
-  const ab = new ArrayBuffer(44 + dataLength);
-  const v = new DataView(ab);
-  const str = (o: number, s: string) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-  str(0, "RIFF"); v.setUint32(4, 36 + dataLength, true);
-  str(8, "WAVE"); str(12, "fmt ");
-  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true);
-  v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-  str(36, "data"); v.setUint32(40, dataLength, true);
-  const ch = buffer.getChannelData(0);
-  let offset = 44;
-  for (let i = 0; i < numSamples; i++) {
-    const s = Math.max(-1, Math.min(1, ch[i]));
-    v.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-    offset += 2;
-  }
-  return new Blob([ab], { type: "audio/wav" });
-}
-
-async function extractAudioInBrowser(file: File): Promise<Blob> {
-  const arrayBuffer = await file.arrayBuffer();
-  const audioCtx = new AudioContext();
-  let decoded: AudioBuffer;
-  try {
-    decoded = await audioCtx.decodeAudioData(arrayBuffer);
-  } finally {
-    audioCtx.close().catch(() => {});
-  }
-  const targetSR = 16000;
-  const length = Math.ceil(decoded.duration * targetSR);
-  const offline = new OfflineAudioContext(1, length, targetSR);
-  const src = offline.createBufferSource();
-  src.buffer = decoded;
-  src.connect(offline.destination);
-  src.start();
-  const rendered = await offline.startRendering();
-  return wavBlobFromAudioBuffer(rendered);
-}
 
 function getScoreColor(score: number) {
   if (score >= 80) return "text-emerald-500";
@@ -226,75 +139,6 @@ function VideoProgress({ step }: { step: VideoStep }) {
         })}
       </div>
       <p className="text-xs text-muted-foreground">This can take 30–90 seconds for longer videos</p>
-    </div>
-  );
-}
-
-// --- Video stats card ---
-function VideoStatsCard({ stats, loading }: { stats: VideoStats | null; loading: boolean }) {
-  if (!loading && !stats) return null;
-  if (loading) {
-    return (
-      <div className="flex items-center gap-3 p-4 rounded-xl border border-border/40 bg-card/30 animate-pulse">
-        <div className="w-24 h-14 rounded-lg bg-muted/50 shrink-0" />
-        <div className="flex flex-col gap-2 flex-1">
-          <div className="h-4 bg-muted/50 rounded w-3/4" />
-          <div className="h-3 bg-muted/50 rounded w-1/2" />
-          <div className="flex gap-4 mt-1">
-            <div className="h-3 bg-muted/50 rounded w-16" />
-            <div className="h-3 bg-muted/50 rounded w-16" />
-            <div className="h-3 bg-muted/50 rounded w-16" />
-          </div>
-        </div>
-      </div>
-    );
-  }
-  if (!stats) return null;
-
-  const engagementRate = stats.likes && stats.views && Number(stats.views) > 0
-    ? ((Number(stats.likes) / Number(stats.views)) * 100).toFixed(2) + "%"
-    : null;
-
-  return (
-    <div className="rounded-xl border border-border/40 bg-card/30 overflow-hidden">
-      <div className="flex gap-4 p-4">
-        {stats.thumbnail && (
-          <img src={stats.thumbnail} alt={stats.title} className="w-28 h-16 object-cover rounded-lg shrink-0 border border-border/30" />
-        )}
-        <div className="flex flex-col justify-between flex-1 min-w-0">
-          <div>
-            <p className="font-semibold text-sm leading-snug line-clamp-2">{stats.title}</p>
-            <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground">
-              <span>{stats.channel}</span>
-              {stats.publishedAt && <><span>•</span><span className="flex items-center gap-1"><Calendar className="w-3 h-3" />{timeAgo(stats.publishedAt)}</span></>}
-            </div>
-          </div>
-        </div>
-      </div>
-      <div className="grid grid-cols-3 border-t border-border/30 divide-x divide-border/30">
-        <div className="flex flex-col items-center py-3 gap-1">
-          <Eye className="w-4 h-4 text-primary" />
-          <span className="text-lg font-bold">{fmtNum(stats.views)}</span>
-          <span className="text-xs text-muted-foreground">Views</span>
-        </div>
-        <div className="flex flex-col items-center py-3 gap-1">
-          <Heart className="w-4 h-4 text-rose-500" />
-          <span className="text-lg font-bold">{fmtNum(stats.likes)}</span>
-          <span className="text-xs text-muted-foreground">Likes</span>
-        </div>
-        <div className="flex flex-col items-center py-3 gap-1">
-          <MessageCircle className="w-4 h-4 text-amber-500" />
-          <span className="text-lg font-bold">{fmtNum(stats.comments)}</span>
-          <span className="text-xs text-muted-foreground">Comments</span>
-        </div>
-      </div>
-      {engagementRate && (
-        <div className="px-4 py-2 bg-emerald-500/5 border-t border-emerald-500/10 flex items-center gap-2">
-          <BarChart3 className="w-4 h-4 text-emerald-500" />
-          <span className="text-xs text-emerald-500 font-medium">Engagement rate: {engagementRate}</span>
-          <span className="text-xs text-muted-foreground ml-auto">AI will explain why this video got these numbers</span>
-        </div>
-      )}
     </div>
   );
 }
@@ -444,25 +288,7 @@ function Analyzer() {
 
   // URL tab
   const [youtubeUrl, setYoutubeUrl] = useState("");
-  const [urlStats, setUrlStats] = useState<VideoStats | null>(null);
-  const [urlStatsLoading, setUrlStatsLoading] = useState(false);
   const urlMutation = useAnalyzeShortFromUrl();
-
-  // Auto-fetch stats when a valid YouTube URL is typed (debounced 600ms)
-  useEffect(() => {
-    const videoId = extractVideoId(youtubeUrl);
-    if (!videoId) { setUrlStats(null); return; }
-    const timer = setTimeout(async () => {
-      setUrlStatsLoading(true);
-      try {
-        const res = await fetch(`${import.meta.env.BASE_URL}api/shorts/video-stats?videoId=${encodeURIComponent(videoId)}`);
-        const data = await res.json() as VideoStats;
-        setUrlStats(data.available ? data : null);
-      } catch { setUrlStats(null); }
-      finally { setUrlStatsLoading(false); }
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [youtubeUrl]);
 
   // Video upload tab
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -502,46 +328,32 @@ function Analyzer() {
 
     setVideoError(null);
     setVideoResult(null);
+    setVideoStep("uploading");
 
-    // 3-minute total timeout
-    const timeout = setTimeout(() => abort.abort(), 3 * 60 * 1000);
+    // Simulate progress steps
+    const t1 = setTimeout(() => setVideoStep("extracting"),   4000);
+    const t2 = setTimeout(() => setVideoStep("transcribing"), 15000);
+    const t3 = setTimeout(() => setVideoStep("analyzing"),    40000);
+    videoStepTimerRefs.current = [t1, t2, t3];
+
+    // 5-minute timeout
+    const timeout = setTimeout(() => abort.abort(), 5 * 60 * 1000);
 
     try {
-      // Step 1: Extract audio IN THE BROWSER (no large upload needed)
-      setVideoStep("extracting");
-      let audioBlob: Blob | null = null;
-      try {
-        audioBlob = await extractAudioInBrowser(videoFile);
-      } catch {
-        // Browser couldn't decode — fall back to server-side ffmpeg
-      }
-
-      // Step 2: Upload only the tiny audio file (~2 MB) or full video as fallback
-      setVideoStep("uploading");
       const formData = new FormData();
+      formData.append("video", videoFile);
       if (topic) formData.append("topic", topic);
-
-      let endpoint: string;
-      if (audioBlob) {
-        formData.append("audio", audioBlob, "audio.wav");
-        endpoint = `${import.meta.env.BASE_URL}api/shorts/analyze-audio`;
-      } else {
-        formData.append("video", videoFile);
-        endpoint = `${import.meta.env.BASE_URL}api/shorts/analyze-video`;
-      }
-
-      // Step 3 & 4 shown via timer while waiting for server
-      const t1 = setTimeout(() => setVideoStep("transcribing"), 3000);
-      const t2 = setTimeout(() => setVideoStep("analyzing"),    18000);
-      videoStepTimerRefs.current = [t1, t2];
-
-      const res = await fetch(endpoint, { method: "POST", body: formData, signal: abort.signal });
+      const res = await fetch(`${import.meta.env.BASE_URL}api/shorts/analyze-video`, {
+        method: "POST",
+        body: formData,
+        signal: abort.signal,
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Analysis failed");
       setVideoResult(data as ShortAnalysis);
     } catch (err) {
       if ((err as Error).name === "AbortError") {
-        setVideoError("Request timed out after 3 minutes. Please try a shorter clip or use the Script tab to paste your text directly.");
+        setVideoError("Request timed out. The video may be too long. Please try a shorter clip.");
       } else {
         setVideoError(err instanceof Error ? err.message : "Something went wrong");
       }
@@ -613,34 +425,14 @@ function Analyzer() {
           <TabsContent value="url" className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
               <Label htmlFor="yt-url" className="text-base font-semibold">YouTube Shorts URL</Label>
-              <Input id="yt-url" placeholder="https://www.youtube.com/shorts/..." className="bg-card/50 border-border/50 focus:border-primary/50 h-12 text-base" value={youtubeUrl} onChange={(e) => { setYoutubeUrl(e.target.value); }} />
+              <Input id="yt-url" placeholder="https://www.youtube.com/shorts/..." className="bg-card/50 border-border/50 focus:border-primary/50 h-12 text-base" value={youtubeUrl} onChange={(e) => setYoutubeUrl(e.target.value)} />
               <p className="text-xs text-muted-foreground">Works with public videos that have auto-generated or manual captions.</p>
             </div>
-
-            {/* Stats card — auto-loads when URL is valid */}
-            <VideoStatsCard stats={urlStats} loading={urlStatsLoading} />
-
-            {/* No API key notice */}
-            {extractVideoId(youtubeUrl) && !urlStatsLoading && !urlStats && (
-              <div className="flex items-start gap-3 p-3 rounded-lg bg-amber-500/5 border border-amber-500/20 text-xs text-amber-500">
-                <BarChart3 className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>Add a <strong>YOUTUBE_API_KEY</strong> secret to see views, likes &amp; comments and get deeper viral analysis. Get one free at <a href="https://console.cloud.google.com" target="_blank" rel="noreferrer" className="underline">console.cloud.google.com</a> → YouTube Data API v3.</span>
-              </div>
-            )}
-
             {topicInput}
-            {analyzeBtn(!youtubeUrl.trim() || urlMutation.isPending, urlMutation.isPending, () => urlMutation.mutate({ data: { youtubeUrl, topic: topic || null } }), "Analyze & Explain Views")}
+            {analyzeBtn(!youtubeUrl.trim() || urlMutation.isPending, urlMutation.isPending, () => urlMutation.mutate({ data: { youtubeUrl, topic: topic || null } }), "Analyze Video")}
             {urlMutation.isError && <ErrorBanner message={(urlMutation.error as { error?: string })?.error ?? "Could not analyze the video."} />}
             {urlMutation.isPending && <SimpleLoading label="Fetching transcript & analyzing..." sub="This usually takes 10–30 seconds." />}
-            {urlMutation.data && !urlMutation.isPending && (
-              <>
-                {/* Show stats from the analysis response if not already shown above */}
-                {!(urlStats) && (urlMutation.data as ShortAnalysis).videoStats && (
-                  <VideoStatsCard stats={(urlMutation.data as ShortAnalysis).videoStats!} loading={false} />
-                )}
-                <ResultsPanel result={urlMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} />
-              </>
-            )}
+            {urlMutation.data && !urlMutation.isPending && <ResultsPanel result={urlMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} />}
           </TabsContent>
 
           {/* --- Upload Video Tab --- */}
@@ -671,7 +463,7 @@ function Analyzer() {
                     <div className="w-12 h-12 rounded-full bg-muted/50 flex items-center justify-center border border-border/50"><Upload className="w-6 h-6 text-muted-foreground" /></div>
                     <div className="text-center">
                       <p className="font-semibold">Drop your video here, or click to browse</p>
-                      <p className="text-sm text-muted-foreground mt-1">MP4, MOV, WebM — any size</p>
+                      <p className="text-sm text-muted-foreground mt-1">MP4, MOV, WebM — up to 200 MB</p>
                     </div>
                   </>
                 )}
