@@ -398,6 +398,7 @@ function OptimizedScriptBlock({
 function Analyzer() {
   const [topic, setTopic] = useState("");
   const [copied, setCopied] = useState(false);
+  const [activeTab, setActiveTab] = useState("url");
 
   // Script tab
   const [script, setScript] = useState("");
@@ -530,7 +531,7 @@ function Analyzer() {
       </header>
 
       <main className="w-full max-w-4xl px-6 pb-24 flex flex-col gap-8">
-        <Tabs defaultValue="video" className="w-full">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
           <TabsList className="grid w-full grid-cols-4 mb-6">
             <TabsTrigger value="url"    className="flex items-center gap-1.5 text-xs sm:text-sm"><Link className="w-4 h-4" /><span className="hidden sm:inline">YouTube </span>URL</TabsTrigger>
             <TabsTrigger value="video"  className="flex items-center gap-1.5 text-xs sm:text-sm"><Upload className="w-4 h-4" />Upload</TabsTrigger>
@@ -543,11 +544,49 @@ function Analyzer() {
             <div className="flex flex-col gap-2">
               <Label htmlFor="yt-url" className="text-base font-semibold">YouTube Shorts URL</Label>
               <Input id="yt-url" placeholder="https://www.youtube.com/shorts/..." className="bg-card/50 border-border/50 focus:border-primary/50 h-12 text-base" value={youtubeUrl} onChange={(e) => setYoutubeUrl(e.target.value)} />
-              <p className="text-xs text-muted-foreground">Works with public videos that have auto-generated or manual captions.</p>
+              <p className="text-xs text-muted-foreground">Works with public videos that have auto-generated or manual captions enabled.</p>
             </div>
             {topicInput}
             {analyzeBtn(!youtubeUrl.trim() || urlMutation.isPending, urlMutation.isPending, () => urlMutation.mutate({ data: { youtubeUrl, topic: topic || null } }), "Analyze Video")}
-            {urlMutation.isError && <ErrorBanner message={(urlMutation.error as { error?: string })?.error ?? "Could not analyze the video."} />}
+            {urlMutation.isError && (() => {
+              const msg: string = (urlMutation.error as { error?: string })?.error ?? "Could not analyze the video.";
+              const isNoCaption = msg.toLowerCase().includes("transcript") || msg.toLowerCase().includes("caption");
+              if (isNoCaption) {
+                return (
+                  <div className="p-5 rounded-xl bg-amber-500/10 border border-amber-500/20 flex flex-col gap-3">
+                    <div className="flex items-start gap-3">
+                      <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                      <div>
+                        <h4 className="font-semibold text-amber-400">No captions found on this video</h4>
+                        <p className="text-sm text-muted-foreground mt-1">
+                          This video doesn't have auto-generated or manual captions enabled — YouTube URL analysis requires them.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="ml-8 flex flex-col gap-2">
+                      <p className="text-sm font-medium">What you can do instead:</p>
+                      <Button
+                        variant="outline"
+                        className="w-full justify-start gap-2 bg-card/60 border-amber-500/30 hover:border-amber-500/60 text-sm"
+                        onClick={() => setActiveTab("video")}
+                      >
+                        <Upload className="w-4 h-4 text-amber-500" />
+                        Upload the video file — Whisper AI will transcribe it for you
+                      </Button>
+                      <Button
+                        variant="outline"
+                        className="w-full justify-start gap-2 bg-card/60 border-border/40 text-sm"
+                        onClick={() => setActiveTab("script")}
+                      >
+                        <FileText className="w-4 h-4 text-muted-foreground" />
+                        Paste the script manually if you have it
+                      </Button>
+                    </div>
+                  </div>
+                );
+              }
+              return <ErrorBanner message={msg} />;
+            })()}
             {urlMutation.isPending && <SimpleLoading label="Fetching transcript & analyzing..." sub="This usually takes 10–30 seconds." />}
             {urlMutation.data && !urlMutation.isPending && <UrlResultsView result={urlMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} />}
           </TabsContent>
