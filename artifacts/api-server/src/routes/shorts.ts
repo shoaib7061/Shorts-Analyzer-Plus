@@ -13,30 +13,40 @@ if (!process.env.GROQ_API_KEY) {
   throw new Error("GROQ_API_KEY must be set.");
 }
 
-// Primary: Groq (free). Optional fallback: Gemini via OpenAI-compatible endpoint.
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-const gemini = process.env.GEMINI_API_KEY
-  ? new Groq({
-      apiKey: process.env.GEMINI_API_KEY,
-      baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
-    })
-  : null;
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 200 * 1024 * 1024 } });
 const router: IRouter = Router();
 
-// Use Gemini if available, otherwise Groq
-function getClient() { return gemini ?? groq; }
-function getModel() { return gemini ? "gemini-1.5-flash" : "llama-3.3-70b-versatile"; }
+const ANALYSIS_MODEL = "llama-3.3-70b-versatile";
+
+type VideoStats = {
+  title: string;
+  channel: string;
+  views: string;
+  likes: string | null;
+  comments: string | null;
+  publishedAt: string;
+  thumbnail: string | null;
+};
+
+// Normalize any hook rating the model might invent into one of the four allowed values
+function normalizeHookRating(rating: unknown): "best" | "good" | "average" | "not_good" {
+  const s = String(rating ?? "").toLowerCase().replace(/[^a-z_]/g, "");
+  if (s === "best" || s === "excellent" || s === "great" || s === "outstanding") return "best";
+  if (s === "good") return "good";
+  if (s === "average" || s === "ok" || s === "okay" || s === "fair" || s === "moderate" || s === "decent") return "average";
+  return "not_good"; // poor, bad, terrible, weak, not_good, etc.
+}
 
 const ANALYZE_SYSTEM_PROMPT = `You are an expert YouTube Shorts content strategist and scriptwriter. You deeply understand viral content, retention psychology, and the YouTube Shorts algorithm.
 
-Analyze the provided script/transcript and return a JSON object with this exact structure:
+Analyze the provided script/transcript and return a JSON object with EXACTLY this structure:
 {
   "overallScore": <integer 0-100>,
-  "overallVerdict": "<2-3 sentence summary of the overall quality>",
+  "overallVerdict": "<2-3 sentence summary. If real performance stats are provided, explain WHY the video got those specific view/like counts.>",
   "hook": {
-    "rating": "<one of: best, good, average, not_good>",
+    "rating": "<MUST be exactly one of: best, good, average, not_good>",
     "verdict": "<one sentence verdict on the hook>",
     "explanation": "<detailed explanation of why the hook works or doesn't>"
   },
@@ -53,7 +63,8 @@ Analyze the provided script/transcript and return a JSON object with this exact 
   "scriptBreakdown": "<explanation of why the improved script works>"
 }
 
-Rules:
+CRITICAL RULES:
+- hook.rating MUST be exactly one of: best, good, average, not_good — no other values are allowed
 - ALWAYS respond in English, regardless of the language of the input
 - strengths: 2-4 items, weakPoints: 2-4 items, improvements: 3-5 items
 - Be brutally honest but constructive
@@ -80,17 +91,43 @@ function getAIErrorMessage(err: unknown): string {
   if (err && typeof err === "object" && "status" in err) {
     const status = (err as { status: number }).status;
     const code = (err as { code?: string }).code;
-    if (status === 401 || code === "invalid_api_key") return "Invalid API key. Please check your GROQ_API_KEY or GEMINI_API_KEY.";
-    if (status === 429 || code === "insufficient_quota") return "API quota exceeded. Please check your plan at console.groq.com or aistudio.google.com.";
-    if (status === 503 || status === 500) return "AI service temporarily unavailable. Please try again in a moment.";
+    if (status === 401 || code === "invalid_api_key") return "Invalid API key. Please check your GROQ_API_KEY.";
+    if (status === 429 || code === "insufficient_quota") return "API rate limit reached. Please wait a moment and try again.";
+    if (status === 503 || status === 500) return "AI service temporarily unavailable. Please try again.";
   }
   return "AI analysis failed. Please try again.";
 }
 
-async function runAnalysis(script: string, topic?: string | null): Promise<unknown> {
-  const userMessage = `Script to analyze:\n${script}${topic ? `\n\nNiche/Topic: ${topic}` : ""}`;
-  const response = await getClient().chat.completions.create({
-    model: getModel(),
+function fmtCount(n: string | null): string {
+  if (!n) return "Hidden";
+  const num = Number(n);
+  if (num >= 1_000_000) return (num / 1_000_000).toFixed(1) + "M";
+  if (num >= 1_000) return (num / 1_000).toFixed(1) + "K";
+  return num.toLocaleString();
+}
+
+async function runAnalysis(script: string, topic?: string | null, stats?: VideoStats | null): Promise<unknown> {
+  let userMessage = `Script/transcript to analyze:\n${script}`;
+  if (topic) userMessage += `\n\nNiche/Topic: ${topic}`;
+  if (stats) {
+    const engagementRate = stats.likes && stats.views && Number(stats.views) > 0
+      ? ((Number(stats.likes) / Number(stats.views)) * 100).toFixed(2) + "%"
+      : "N/A";
+    const publishedDate = new Date(stats.publishedAt).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+    userMessage += `\n\n=== REAL YOUTUBE PERFORMANCE DATA ===
+Video: "${stats.title}"
+Channel: ${stats.channel}
+Published: ${publishedDate}
+Views: ${fmtCount(stats.views)} (raw: ${stats.views})
+Likes: ${fmtCount(stats.likes)}
+Comments: ${fmtCount(stats.comments)}
+Engagement Rate: ${engagementRate}
+
+Your overallVerdict MUST reference the actual view count (${fmtCount(stats.views)} views) and explain WHY this video got those results — what specific viral triggers, hook style, emotional hooks, algorithm signals, or audience psychology drove this exact performance.`;
+  }
+
+  const response = await groq.chat.completions.create({
+    model: ANALYSIS_MODEL,
     temperature: 0,
     max_tokens: 4096,
     messages: [
@@ -101,18 +138,26 @@ async function runAnalysis(script: string, topic?: string | null): Promise<unkno
   });
   const content = response.choices[0]?.message?.content;
   if (!content) throw new Error("No response from AI");
-  return JSON.parse(content);
+
+  const parsed = JSON.parse(content) as Record<string, unknown>;
+
+  // Normalize hook rating — the model sometimes returns values like "poor", "bad", "excellent"
+  if (parsed.hook && typeof parsed.hook === "object") {
+    const hook = parsed.hook as Record<string, unknown>;
+    hook.rating = normalizeHookRating(hook.rating);
+  }
+
+  return parsed;
 }
 
 async function runGenerate(description: string, topic?: string | null): Promise<unknown> {
-  const userMessage = `Video description:\n${description}${topic ? `\n\nNiche/Topic: ${topic}` : ""}`;
-  const response = await getClient().chat.completions.create({
-    model: getModel(),
+  const response = await groq.chat.completions.create({
+    model: ANALYSIS_MODEL,
     temperature: 0.7,
     max_tokens: 2048,
     messages: [
       { role: "system", content: GENERATE_SYSTEM_PROMPT },
-      { role: "user", content: userMessage },
+      { role: "user", content: `Video description:\n${description}${topic ? `\n\nNiche/Topic: ${topic}` : ""}` },
     ],
     response_format: { type: "json_object" },
   });
@@ -128,16 +173,8 @@ async function extractAudioBuffer(videoBuffer: Buffer, mimeType: string): Promis
   const outputPath = join(tmpdir(), `${id}.mp3`);
   await writeFile(inputPath, videoBuffer);
   await new Promise<void>((resolve, reject) => {
-    ffmpeg(inputPath)
-      .noVideo()
-      .audioCodec("libmp3lame")
-      .audioBitrate(32)
-      .audioFrequency(16000)
-      .audioChannels(1)
-      .output(outputPath)
-      .on("end", () => resolve())
-      .on("error", (err) => reject(err))
-      .run();
+    ffmpeg(inputPath).noVideo().audioCodec("libmp3lame").audioBitrate(32).audioFrequency(16000).audioChannels(1)
+      .output(outputPath).on("end", resolve).on("error", reject).run();
   });
   const audio = await readFile(outputPath);
   await Promise.all([unlink(inputPath).catch(() => {}), unlink(outputPath).catch(() => {})]);
@@ -157,6 +194,46 @@ function extractVideoId(url: string): string | null {
   } catch { return null; }
 }
 
+async function fetchVideoStats(videoId: string): Promise<VideoStats | null> {
+  const key = process.env.YOUTUBE_API_KEY;
+  if (!key) return null;
+  try {
+    const url = `https://www.googleapis.com/youtube/v3/videos?part=statistics,snippet&id=${encodeURIComponent(videoId)}&key=${encodeURIComponent(key)}`;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = await res.json() as {
+      items?: {
+        snippet: { title: string; channelTitle: string; publishedAt: string; thumbnails?: { high?: { url: string } } };
+        statistics: { viewCount?: string; likeCount?: string; commentCount?: string };
+      }[]
+    };
+    const item = data.items?.[0];
+    if (!item) return null;
+    return {
+      title: item.snippet.title,
+      channel: item.snippet.channelTitle,
+      views: item.statistics.viewCount ?? "0",
+      likes: item.statistics.likeCount ?? null,
+      comments: item.statistics.commentCount ?? null,
+      publishedAt: item.snippet.publishedAt,
+      thumbnail: item.snippet.thumbnails?.high?.url ?? null,
+    };
+  } catch { return null; }
+}
+
+// GET /api/shorts/video-stats?videoId=xxx
+router.get("/shorts/video-stats", async (req, res): Promise<void> => {
+  if (!process.env.YOUTUBE_API_KEY) {
+    res.json({ available: false, reason: "YOUTUBE_API_KEY not configured" });
+    return;
+  }
+  const videoId = typeof req.query.videoId === "string" ? req.query.videoId : null;
+  if (!videoId) { res.status(400).json({ error: "videoId query param required" }); return; }
+  const stats = await fetchVideoStats(videoId);
+  if (!stats) { res.json({ available: false, reason: "Video not found or stats unavailable" }); return; }
+  res.json({ available: true, ...stats });
+});
+
 // POST /api/shorts/analyze — analyze from pasted script
 router.post("/shorts/analyze", async (req, res): Promise<void> => {
   const parsed = AnalyzeShortBody.safeParse(req.body);
@@ -167,27 +244,74 @@ router.post("/shorts/analyze", async (req, res): Promise<void> => {
   catch (err) { req.log.error(err, "AI analysis failed"); res.status(500).json({ error: getAIErrorMessage(err) }); return; }
 
   const validated = AnalyzeShortResponse.safeParse(raw);
-  if (!validated.success) { req.log.error({ error: validated.error.message }, "Validation failed"); res.status(500).json({ error: "Invalid AI response structure" }); return; }
+  if (!validated.success) {
+    req.log.error({ error: validated.error.message, raw }, "Zod validation failed");
+    res.status(500).json({ error: "Invalid AI response structure" });
+    return;
+  }
   res.json(validated.data);
 });
 
-// POST /api/shorts/analyze-url — fetch YouTube captions then analyze
+// POST /api/shorts/analyze-url — fetch YouTube captions + stats, then analyze
 router.post("/shorts/analyze-url", async (req, res): Promise<void> => {
   const parsed = AnalyzeShortFromUrlBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
 
   const { youtubeUrl, topic } = parsed.data;
   const videoId = extractVideoId(youtubeUrl);
-  if (!videoId) { res.status(400).json({ error: "Invalid YouTube URL. Please provide a valid YouTube Shorts link." }); return; }
+  if (!videoId) { res.status(400).json({ error: "Invalid YouTube URL. Please provide a valid YouTube Shorts or regular YouTube link." }); return; }
+
+  // Fetch transcript and stats in parallel
+  const [transcriptResult, statsResult] = await Promise.allSettled([
+    YoutubeTranscript.fetchTranscript(videoId),
+    fetchVideoStats(videoId),
+  ]);
+
+  if (transcriptResult.status === "rejected") {
+    req.log.error(transcriptResult.reason, "Failed to fetch transcript");
+    res.status(400).json({ error: "Could not fetch transcript. The video may be private, unavailable, or have no captions enabled." });
+    return;
+  }
+
+  const transcript = transcriptResult.value.map((s) => s.text).join(" ").replace(/\s+/g, " ").trim();
+  if (!transcript || transcript.length < 10) {
+    res.status(400).json({ error: "Could not extract transcript. Please ensure the video has captions enabled." });
+    return;
+  }
+
+  const videoStats = statsResult.status === "fulfilled" ? statsResult.value : null;
+
+  let raw: unknown;
+  try { raw = await runAnalysis(transcript, topic, videoStats); }
+  catch (err) { req.log.error(err, "AI analysis failed"); res.status(500).json({ error: getAIErrorMessage(err) }); return; }
+
+  const validated = AnalyzeShortResponse.safeParse(raw);
+  if (!validated.success) {
+    req.log.error({ error: validated.error.message, raw }, "Zod validation failed");
+    res.status(500).json({ error: "Invalid AI response structure" });
+    return;
+  }
+
+  res.json({ ...validated.data, videoStats: videoStats ?? null });
+});
+
+// POST /api/shorts/analyze-audio — pre-extracted audio from browser (no ffmpeg needed)
+router.post("/shorts/analyze-audio", upload.single("audio"), async (req, res): Promise<void> => {
+  if (!req.file) { res.status(400).json({ error: "No audio file uploaded." }); return; }
+  const topic = typeof req.body.topic === "string" ? req.body.topic : undefined;
 
   let transcript: string;
   try {
-    const segments = await YoutubeTranscript.fetchTranscript(videoId);
-    transcript = segments.map((s) => s.text).join(" ").replace(/\s+/g, " ").trim();
-    if (!transcript || transcript.length < 10) { res.status(400).json({ error: "Could not extract transcript. The video may not have captions enabled." }); return; }
+    const transcription = await groq.audio.transcriptions.create({
+      file: new File([req.file.buffer], req.file.originalname || "audio.wav", { type: req.file.mimetype || "audio/wav" }),
+      model: "whisper-large-v3",
+      response_format: "text",
+    });
+    transcript = typeof transcription === "string" ? transcription : (transcription as { text: string }).text;
+    if (!transcript || transcript.length < 10) { res.status(400).json({ error: "Could not transcribe audio. Please ensure the video has clear speech." }); return; }
   } catch (err) {
-    req.log.error(err, "Failed to fetch YouTube transcript");
-    res.status(400).json({ error: "Could not fetch transcript. The video may be private, unavailable, or have no captions." });
+    req.log.error(err, "Transcription failed");
+    res.status(500).json({ error: getAIErrorMessage(err) });
     return;
   }
 
@@ -196,11 +320,15 @@ router.post("/shorts/analyze-url", async (req, res): Promise<void> => {
   catch (err) { req.log.error(err, "AI analysis failed"); res.status(500).json({ error: getAIErrorMessage(err) }); return; }
 
   const validated = AnalyzeShortResponse.safeParse(raw);
-  if (!validated.success) { req.log.error({ error: validated.error.message }, "Validation failed"); res.status(500).json({ error: "Invalid AI response structure" }); return; }
+  if (!validated.success) {
+    req.log.error({ error: validated.error.message, raw }, "Zod validation failed");
+    res.status(500).json({ error: "Invalid AI response structure" });
+    return;
+  }
   res.json(validated.data);
 });
 
-// POST /api/shorts/analyze-video — upload video, extract audio, transcribe, analyze
+// POST /api/shorts/analyze-video — upload video, server-side ffmpeg extraction
 router.post("/shorts/analyze-video", upload.single("video"), async (req, res): Promise<void> => {
   if (!req.file) { res.status(400).json({ error: "No video file uploaded." }); return; }
   const topic = typeof req.body.topic === "string" ? req.body.topic : undefined;
@@ -226,18 +354,21 @@ router.post("/shorts/analyze-video", upload.single("video"), async (req, res): P
   catch (err) { req.log.error(err, "AI analysis failed"); res.status(500).json({ error: getAIErrorMessage(err) }); return; }
 
   const validated = AnalyzeShortResponse.safeParse(raw);
-  if (!validated.success) { req.log.error({ error: validated.error.message }, "Validation failed"); res.status(500).json({ error: "Invalid AI response structure" }); return; }
+  if (!validated.success) {
+    req.log.error({ error: validated.error.message, raw }, "Zod validation failed");
+    res.status(500).json({ error: "Invalid AI response structure" });
+    return;
+  }
   res.json(validated.data);
 });
 
-// POST /api/shorts/generate-script — generate viral script for silent video
+// POST /api/shorts/generate-script — generate script for silent video
 router.post("/shorts/generate-script", async (req, res): Promise<void> => {
   const { description, topic } = req.body as { description?: string; topic?: string };
   if (!description || description.trim().length < 10) {
     res.status(400).json({ error: "Please describe your video (at least 10 characters)." });
     return;
   }
-
   let raw: unknown;
   try { raw = await runGenerate(description.trim(), topic || null); }
   catch (err) { req.log.error(err, "Script generation failed"); res.status(500).json({ error: getAIErrorMessage(err) }); return; }
