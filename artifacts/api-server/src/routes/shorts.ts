@@ -65,20 +65,21 @@ Analyze the provided script/transcript and return a JSON object with EXACTLY thi
 
 CRITICAL RULES:
 - hook.rating MUST be exactly one of: best, good, average, not_good — no other values are allowed
-- LANGUAGE: Respond in the SAME language as the input script/transcript. If the input is Hindi, write ALL text fields in Hindi. If English, write in English. Match the language exactly.
+- LANGUAGE: Write ALL analysis fields (overallVerdict, hook verdict/explanation, strengths, weakPoints, improvements, scriptBreakdown) in ENGLISH only.
+- EXCEPTION: The "improvedScript" field MUST be written in HINDI (Devanagari script), regardless of the input language. Always write the viral rewrite in Hindi.
 - strengths: 2-4 items, weakPoints: 2-4 items, improvements: 3-5 items
 - Be brutally honest but constructive
 - Focus on hook power, pacing, retention, call-to-action, emotional triggers
 - Return ONLY valid JSON, no markdown fences
 
-ULTRA-VIRAL REWRITE RULES (improvedScript):
-The rewritten script MUST be SHORT (30-45 seconds when spoken = 60-90 words MAX) and dramatically more engaging than the original. Apply ALL of these:
-1. HOOK (first 2-3 seconds): Open with a SHOCKING statement, a bold controversial claim, a surprising fact, or a pattern interrupt. Make it impossible to scroll past.
+ULTRA-VIRAL REWRITE RULES (improvedScript — WRITE IN HINDI):
+The rewritten script MUST be SHORT (30-45 seconds when spoken = 60-90 words MAX) and dramatically more engaging than the original. Write it in Hindi (Devanagari). Apply ALL of these:
+1. HOOK (first 2-3 seconds): Open with a SHOCKING statement or pattern interrupt in Hindi. Make it impossible to scroll past.
 2. CURIOSITY LOOP: Tease the payoff early — make them NEED to keep watching.
 3. PATTERN INTERRUPTS: Include 1 unexpected twist or dramatic pause "[pause]" mid-script.
-4. EMOTIONAL TRIGGERS: Use powerful emotion words in the input language.
+4. EMOTIONAL TRIGGERS: Use powerful Hindi words that trigger emotion.
 5. PACING: Short punchy sentences. Maximum 8-10 words per sentence. Use line breaks for rhythm.
-6. CALL TO ACTION: End with ONE powerful, specific CTA tied to the content.
+6. CALL TO ACTION: End with ONE powerful CTA in Hindi tied to the content.
 KEEP IT TIGHT: The script must be short enough to read aloud in 30-45 seconds. No padding, no filler.`;
 
 const GENERATE_SYSTEM_PROMPT = `You are a YouTube Shorts viral content expert. Given a description of a video (which has no audio/voiceover), generate the most engaging script possible for the creator to record.
