@@ -41,7 +41,10 @@ type ShortAnalysis = {
   improvements: { area: string; tip: string }[];
   improvedScript: string;
   scriptBreakdown: string;
-  originalTranscript?: string;
+  originalTranscript?: string | null;
+  transcriptSource?: "captions" | "title";
+  videoTitle?: string | null;
+  videoAuthor?: string | null;
   videoStats?: null | {
     title: string; channel: string; views: string; likes: string | null;
     comments: string | null; publishedAt: string; thumbnail: string | null;
@@ -165,6 +168,7 @@ function UrlResultsView({ result, copied, onCopy }: { result: ShortAnalysis; cop
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [originalExpanded, setOriginalExpanded] = useState(false);
 
+  const isTitleBased = result.transcriptSource === "title";
   const transcript = result.originalTranscript ?? "";
   const truncated = transcript.length > 400;
   const displayTranscript = truncated && !originalExpanded ? transcript.slice(0, 400) + "…" : transcript;
@@ -172,24 +176,42 @@ function UrlResultsView({ result, copied, onCopy }: { result: ShortAnalysis; cop
   return (
     <div className="flex flex-col gap-6 animate-in fade-in slide-in-from-bottom-4 duration-700">
 
+      {/* Title-based analysis notice */}
+      {isTitleBased && (
+        <div className="flex items-start gap-3 p-4 rounded-xl bg-blue-500/10 border border-blue-500/20">
+          <Lightbulb className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-semibold text-blue-300 text-sm">Analyzed from video title</p>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              This video has no captions, so the AI analyzed it based on its title
+              {result.videoTitle ? <strong> "{result.videoTitle}"</strong> : ""} and generated both a reconstructed script and an ultra-viral rewrite. For a full transcript-based analysis, use the Upload tab.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Script comparison heading */}
       <div className="text-center">
         <h2 className="text-2xl font-bold">Script Comparison</h2>
-        <p className="text-muted-foreground mt-1">See exactly what changed — and why the rewrite will perform better.</p>
+        <p className="text-muted-foreground mt-1">
+          {isTitleBased
+            ? "Reconstructed script vs. viral rewrite — both crafted from the video title."
+            : "See exactly what changed — and why the rewrite will perform better."}
+        </p>
       </div>
 
       {/* Two-column script cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
 
-        {/* Original transcript */}
+        {/* Original transcript / reconstructed script */}
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-full bg-muted/60 flex items-center justify-center border border-border/50">
               <ScrollText className="w-4 h-4 text-muted-foreground" />
             </div>
             <div>
-              <h3 className="font-bold text-base">Original Script</h3>
-              <p className="text-xs text-muted-foreground">What the video actually says</p>
+              <h3 className="font-bold text-base">{isTitleBased ? "Reconstructed Script" : "Original Script"}</h3>
+              <p className="text-xs text-muted-foreground">{isTitleBased ? "AI's best guess of what the video says" : "What the video actually says"}</p>
             </div>
           </div>
           <div className="bg-card/60 border border-border/40 rounded-xl p-5 text-sm leading-relaxed whitespace-pre-wrap font-mono text-muted-foreground flex-1 min-h-[200px]">
@@ -206,7 +228,9 @@ function UrlResultsView({ result, copied, onCopy }: { result: ShortAnalysis; cop
                 )}
               </>
             ) : (
-              <span className="text-muted-foreground/50 italic">Transcript not available</span>
+              <span className="text-muted-foreground/50 italic">
+                {isTitleBased ? "The AI inferred the script from the video title — see the viral rewrite for the full optimized version." : "Transcript not available"}
+              </span>
             )}
           </div>
           <div className="flex gap-2">
@@ -555,49 +579,11 @@ function Analyzer() {
             <div className="flex flex-col gap-2">
               <Label htmlFor="yt-url" className="text-base font-semibold">YouTube Shorts URL</Label>
               <Input id="yt-url" placeholder="https://www.youtube.com/shorts/..." className="bg-card/50 border-border/50 focus:border-primary/50 h-12 text-base" value={youtubeUrl} onChange={(e) => setYoutubeUrl(e.target.value)} />
-              <p className="text-xs text-muted-foreground">Works with public videos that have auto-generated or manual captions enabled.</p>
+              <p className="text-xs text-muted-foreground">Works with any public YouTube video or Shorts link.</p>
             </div>
             {topicInput}
             {analyzeBtn(!youtubeUrl.trim() || urlMutation.isPending, urlMutation.isPending, () => urlMutation.mutate({ data: { youtubeUrl, topic: topic || null } }), "Analyze Video")}
-            {urlMutation.isError && (() => {
-              const msg: string = getApiErrorMessage(urlMutation.error, "Could not analyze the video.");
-              const isNoCaption = msg.toLowerCase().includes("transcript") || msg.toLowerCase().includes("caption");
-              if (isNoCaption) {
-                return (
-                  <div className="p-5 rounded-xl bg-amber-500/10 border border-amber-500/20 flex flex-col gap-3">
-                    <div className="flex items-start gap-3">
-                      <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-                      <div>
-                        <h4 className="font-semibold text-amber-400">No captions found on this video</h4>
-                        <p className="text-sm text-muted-foreground mt-1">
-                          This video doesn't have auto-generated or manual captions enabled — YouTube URL analysis requires them.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="ml-8 flex flex-col gap-2">
-                      <p className="text-sm font-medium">What you can do instead:</p>
-                      <Button
-                        variant="outline"
-                        className="w-full justify-start gap-2 bg-card/60 border-amber-500/30 hover:border-amber-500/60 text-sm"
-                        onClick={() => setActiveTab("video")}
-                      >
-                        <Upload className="w-4 h-4 text-amber-500" />
-                        Upload the video file — Whisper AI will transcribe it for you
-                      </Button>
-                      <Button
-                        variant="outline"
-                        className="w-full justify-start gap-2 bg-card/60 border-border/40 text-sm"
-                        onClick={() => setActiveTab("script")}
-                      >
-                        <FileText className="w-4 h-4 text-muted-foreground" />
-                        Paste the script manually if you have it
-                      </Button>
-                    </div>
-                  </div>
-                );
-              }
-              return <ErrorBanner message={msg} />;
-            })()}
+            {urlMutation.isError && <ErrorBanner message={getApiErrorMessage(urlMutation.error, "Could not analyze the video.")} />}
             {urlMutation.isPending && <SimpleLoading label="Fetching transcript & analyzing..." sub="This usually takes 10–30 seconds." />}
             {urlMutation.data && !urlMutation.isPending && <UrlResultsView result={urlMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} />}
           </TabsContent>

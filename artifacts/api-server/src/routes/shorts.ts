@@ -263,38 +263,113 @@ router.post("/shorts/analyze", async (req, res): Promise<void> => {
   res.json(validated.data);
 });
 
-// POST /api/shorts/analyze-url — fetch YouTube captions + stats, then analyze
+type OEmbedInfo = { title: string; author: string; thumbnailUrl: string | null };
+
+async function fetchOEmbed(videoUrl: string): Promise<OEmbedInfo | null> {
+  try {
+    const res = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(videoUrl)}&format=json`);
+    if (!res.ok) return null;
+    const d = await res.json() as { title?: string; author_name?: string; thumbnail_url?: string };
+    return { title: d.title ?? "Unknown", author: d.author_name ?? "Unknown", thumbnailUrl: d.thumbnail_url ?? null };
+  } catch { return null; }
+}
+
+async function runAnalysisFromTitle(title: string, author: string, topic?: string | null, stats?: VideoStats | null): Promise<unknown> {
+  let userMessage = `Analyze a YouTube Short video called: "${title}" by channel: "${author}"
+
+Since no spoken transcript is available for this video, you must:
+1. Based on the title and channel context, infer what the video likely contains
+2. Write a "Reconstructed Script" in the originalScript field — your best guess of what was said/narrated
+3. Then write an Ultra-Viral Rewrite that dramatically improves on the typical content for this title
+4. Score and analyze based on what typical content with this title looks like`;
+
+  if (topic) userMessage += `\nNiche/Topic: ${topic}`;
+  if (stats) {
+    const fmtN = (n: string | null) => {
+      if (!n) return "Hidden";
+      const num = Number(n);
+      if (num >= 1_000_000) return (num / 1_000_000).toFixed(1) + "M";
+      if (num >= 1_000) return (num / 1_000).toFixed(1) + "K";
+      return num.toLocaleString();
+    };
+    userMessage += `\n\n=== REAL YOUTUBE PERFORMANCE DATA ===
+Views: ${fmtN(stats.views)} | Likes: ${fmtN(stats.likes)} | Comments: ${fmtN(stats.comments)}
+Your overallVerdict MUST explain WHY this video with title "${title}" got ${fmtN(stats.views)} views.`;
+  }
+
+  const response = await groq.chat.completions.create({
+    model: ANALYSIS_MODEL,
+    temperature: 0.3,
+    max_tokens: 4096,
+    messages: [
+      { role: "system", content: ANALYZE_SYSTEM_PROMPT },
+      { role: "user", content: userMessage },
+    ],
+    response_format: { type: "json_object" },
+  });
+  const content = response.choices[0]?.message?.content;
+  if (!content) throw new Error("No response from AI");
+
+  const parsed = JSON.parse(content) as Record<string, unknown>;
+  if (parsed.hook && typeof parsed.hook === "object") {
+    const hook = parsed.hook as Record<string, unknown>;
+    hook.rating = normalizeHookRating(hook.rating);
+  }
+  return parsed;
+}
+
+// POST /api/shorts/analyze-url — captions → oEmbed title fallback → always returns a result
 router.post("/shorts/analyze-url", async (req, res): Promise<void> => {
   const parsed = AnalyzeShortFromUrlBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: parsed.error.message }); return; }
 
   const { youtubeUrl, topic } = parsed.data;
   const videoId = extractVideoId(youtubeUrl);
-  if (!videoId) { res.status(400).json({ error: "Invalid YouTube URL. Please provide a valid YouTube Shorts or regular YouTube link." }); return; }
+  if (!videoId) {
+    res.status(400).json({ error: "Invalid YouTube URL. Please provide a valid YouTube Shorts or regular YouTube link." });
+    return;
+  }
 
-  // Fetch transcript and stats in parallel
-  const [transcriptResult, statsResult] = await Promise.allSettled([
+  // Fetch transcript, stats, and oEmbed info all in parallel
+  const [transcriptResult, statsResult, oembedResult] = await Promise.allSettled([
     YoutubeTranscript.fetchTranscript(videoId),
     fetchVideoStats(videoId),
+    fetchOEmbed(youtubeUrl),
   ]);
 
-  if (transcriptResult.status === "rejected") {
-    req.log.error(transcriptResult.reason, "Failed to fetch transcript");
-    res.status(400).json({ error: "Could not fetch transcript. The video may be private, unavailable, or have no captions enabled." });
-    return;
-  }
-
-  const transcript = transcriptResult.value.map((s) => s.text).join(" ").replace(/\s+/g, " ").trim();
-  if (!transcript || transcript.length < 10) {
-    res.status(400).json({ error: "Could not extract transcript. Please ensure the video has captions enabled." });
-    return;
-  }
-
   const videoStats = statsResult.status === "fulfilled" ? statsResult.value : null;
+  const oembed = oembedResult.status === "fulfilled" ? oembedResult.value : null;
 
   let raw: unknown;
-  try { raw = await runAnalysis(transcript, topic, videoStats); }
-  catch (err) { req.log.error(err, "AI analysis failed"); res.status(500).json({ error: getAIErrorMessage(err) }); return; }
+  let transcriptSource: "captions" | "title";
+  let originalTranscript: string | null = null;
+
+  if (transcriptResult.status === "fulfilled") {
+    // Fast path — captions available
+    const transcript = transcriptResult.value.map((s) => s.text).join(" ").replace(/\s+/g, " ").trim();
+    if (transcript.length >= 10) {
+      transcriptSource = "captions";
+      originalTranscript = transcript;
+      try { raw = await runAnalysis(transcript, topic, videoStats); }
+      catch (err) { req.log.error(err, "AI analysis failed"); res.status(500).json({ error: getAIErrorMessage(err) }); return; }
+    } else {
+      transcriptSource = "title";
+    }
+  } else {
+    // Fallback — no captions, use video title via oEmbed
+    req.log.info({ videoId }, "No captions — using oEmbed title fallback");
+    transcriptSource = "title";
+  }
+
+  if (transcriptSource === "title") {
+    if (!oembed) {
+      res.status(400).json({ error: "Could not access this video. It may be private or unavailable." });
+      return;
+    }
+    req.log.info({ title: oembed.title }, "Running title-based analysis");
+    try { raw = await runAnalysisFromTitle(oembed.title, oembed.author, topic, videoStats); }
+    catch (err) { req.log.error(err, "Title-based analysis failed"); res.status(500).json({ error: getAIErrorMessage(err) }); return; }
+  }
 
   const validated = AnalyzeShortResponse.safeParse(raw);
   if (!validated.success) {
@@ -303,7 +378,14 @@ router.post("/shorts/analyze-url", async (req, res): Promise<void> => {
     return;
   }
 
-  res.json({ ...validated.data, videoStats: videoStats ?? null, originalTranscript: transcript });
+  res.json({
+    ...validated.data,
+    videoStats: videoStats ?? null,
+    originalTranscript,
+    transcriptSource,
+    videoTitle: oembed?.title ?? null,
+    videoAuthor: oembed?.author ?? null,
+  });
 });
 
 // POST /api/shorts/analyze-audio — pre-extracted audio from browser (no ffmpeg needed)
