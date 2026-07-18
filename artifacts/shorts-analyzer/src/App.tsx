@@ -21,6 +21,17 @@ import NotFound from "@/pages/not-found";
 
 const queryClient = new QueryClient();
 
+function getApiErrorMessage(err: unknown, fallback = "Something went wrong. Please try again."): string {
+  if (!err) return fallback;
+  // ApiError from custom-fetch: parsed JSON body is in `.data`
+  const data = (err as { data?: { error?: string } }).data;
+  if (data?.error) return data.error;
+  // Plain Error with message
+  const msg = (err as { message?: string }).message;
+  if (msg) return msg;
+  return fallback;
+}
+
 type ShortAnalysis = {
   overallScore: number;
   overallVerdict: string;
@@ -549,7 +560,7 @@ function Analyzer() {
             {topicInput}
             {analyzeBtn(!youtubeUrl.trim() || urlMutation.isPending, urlMutation.isPending, () => urlMutation.mutate({ data: { youtubeUrl, topic: topic || null } }), "Analyze Video")}
             {urlMutation.isError && (() => {
-              const msg: string = (urlMutation.error as { error?: string })?.error ?? "Could not analyze the video.";
+              const msg: string = getApiErrorMessage(urlMutation.error, "Could not analyze the video.");
               const isNoCaption = msg.toLowerCase().includes("transcript") || msg.toLowerCase().includes("caption");
               if (isNoCaption) {
                 return (
@@ -641,7 +652,7 @@ function Analyzer() {
             </div>
             {topicInput}
             {analyzeBtn(script.length < 10 || scriptMutation.isPending, scriptMutation.isPending, () => scriptMutation.mutate({ data: { script, topic: topic || null } }), "Analyze Script")}
-            {scriptMutation.isError && <ErrorBanner message={(scriptMutation.error as { error?: string })?.error ?? "Something went wrong."} />}
+            {scriptMutation.isError && <ErrorBanner message={getApiErrorMessage(scriptMutation.error)} />}
             {scriptMutation.isPending && <SimpleLoading label="Analyzing your script..." sub="Usually takes 10–20 seconds." />}
             {scriptMutation.data && !scriptMutation.isPending && <ResultsPanel result={scriptMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} />}
           </TabsContent>
