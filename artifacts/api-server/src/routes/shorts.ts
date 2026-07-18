@@ -39,7 +39,7 @@ function normalizeHookRating(rating: unknown): "best" | "good" | "average" | "no
   return "not_good"; // poor, bad, terrible, weak, not_good, etc.
 }
 
-const ANALYZE_SYSTEM_PROMPT = `You are an expert YouTube Shorts content strategist and scriptwriter. You deeply understand viral content, retention psychology, and the YouTube Shorts algorithm.
+const ANALYZE_SYSTEM_PROMPT = `You are a world-class YouTube Shorts viral content strategist and copywriter. You've studied every viral short on YouTube and know exactly what makes people stop scrolling, watch to the end, and smash the like button.
 
 Analyze the provided script/transcript and return a JSON object with EXACTLY this structure:
 {
@@ -59,8 +59,8 @@ Analyze the provided script/transcript and return a JSON object with EXACTLY thi
   "improvements": [
     { "area": "<area to improve>", "tip": "<actionable, specific tip>" }
   ],
-  "improvedScript": "<full rewritten optimized script>",
-  "scriptBreakdown": "<explanation of why the improved script works>"
+  "improvedScript": "<ULTRA-VIRAL REWRITE — see rules below>",
+  "scriptBreakdown": "<section-by-section explanation of every viral technique used in the rewrite>"
 }
 
 CRITICAL RULES:
@@ -69,7 +69,18 @@ CRITICAL RULES:
 - strengths: 2-4 items, weakPoints: 2-4 items, improvements: 3-5 items
 - Be brutally honest but constructive
 - Focus on hook power, pacing, retention, call-to-action, emotional triggers
-- Return ONLY valid JSON, no markdown fences`;
+- Return ONLY valid JSON, no markdown fences
+
+ULTRA-VIRAL REWRITE RULES (improvedScript):
+The rewritten script MUST be dramatically more engaging than the original. Apply ALL of these:
+1. HOOK (first 2-3 seconds): Open with a SHOCKING statement, a bold controversial claim, a surprising fact, or a pattern interrupt. Make it impossible to scroll past. Use "POV:", "Nobody talks about this:", "I tried X and...", "This changed everything:" style openers if relevant.
+2. CURIOSITY LOOP: Tease the payoff early — make them NEED to keep watching to find out the answer/result.
+3. PATTERN INTERRUPTS: Include 1-2 unexpected twists, dramatic pauses "[pause]", or direction changes mid-script to re-capture attention.
+4. EMOTIONAL TRIGGERS: Use words that trigger emotion — shocking, unbelievable, life-changing, secret, dangerous, most people don't know, you won't believe.
+5. PACING: Short punchy sentences. Maximum 8-10 words per sentence. Use line breaks for rhythm.
+6. SOCIAL PROOF or STAKES: Add urgency, stakes, or relatability ("I was about to give up when...", "5 million people are doing this wrong").
+7. CALL TO ACTION: End with a powerful, specific CTA — not generic "like and subscribe" but something tied to the content ("Comment 'YES' if this happened to you", "Follow for part 2").
+The rewrite should feel like it was written by the top 0.1% of viral content creators.`;
 
 const GENERATE_SYSTEM_PROMPT = `You are a YouTube Shorts viral content expert. Given a description of a video (which has no audio/voiceover), generate the most engaging script possible for the creator to record.
 
@@ -292,7 +303,7 @@ router.post("/shorts/analyze-url", async (req, res): Promise<void> => {
     return;
   }
 
-  res.json({ ...validated.data, videoStats: videoStats ?? null });
+  res.json({ ...validated.data, videoStats: videoStats ?? null, originalTranscript: transcript });
 });
 
 // POST /api/shorts/analyze-audio — pre-extracted audio from browser (no ffmpeg needed)

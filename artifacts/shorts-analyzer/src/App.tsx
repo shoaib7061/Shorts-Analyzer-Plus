@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Loader2, Zap, Target, TrendingUp, AlertTriangle, CheckCircle2,
   XCircle, Copy, Check, Link, Upload, FileText, X, Volume2, VolumeX,
-  EyeOff, Lightbulb
+  EyeOff, Lightbulb, Flame, ScrollText, ChevronDown, ChevronUp
 } from "lucide-react";
 import { useAnalyzeShort, useAnalyzeShortFromUrl } from "@workspace/api-client-react";
 import NotFound from "@/pages/not-found";
@@ -30,6 +30,11 @@ type ShortAnalysis = {
   improvements: { area: string; tip: string }[];
   improvedScript: string;
   scriptBreakdown: string;
+  originalTranscript?: string;
+  videoStats?: null | {
+    title: string; channel: string; views: string; likes: string | null;
+    comments: string | null; publishedAt: string; thumbnail: string | null;
+  };
 };
 
 type GeneratedScript = { script: string; breakdown: string; hooks: string[] };
@@ -139,6 +144,118 @@ function VideoProgress({ step }: { step: VideoStep }) {
         })}
       </div>
       <p className="text-xs text-muted-foreground">This can take 30–90 seconds for longer videos</p>
+    </div>
+  );
+}
+
+// --- URL Results: dual-script view + collapsible full analysis ---
+function UrlResultsView({ result, copied, onCopy }: { result: ShortAnalysis; copied: boolean; onCopy: (t: string) => void }) {
+  const { isSpeaking, speak, stop, supported } = useTTS();
+  const [showAnalysis, setShowAnalysis] = useState(false);
+  const [originalExpanded, setOriginalExpanded] = useState(false);
+
+  const transcript = result.originalTranscript ?? "";
+  const truncated = transcript.length > 400;
+  const displayTranscript = truncated && !originalExpanded ? transcript.slice(0, 400) + "…" : transcript;
+
+  return (
+    <div className="flex flex-col gap-6 animate-in fade-in slide-in-from-bottom-4 duration-700">
+
+      {/* Script comparison heading */}
+      <div className="text-center">
+        <h2 className="text-2xl font-bold">Script Comparison</h2>
+        <p className="text-muted-foreground mt-1">See exactly what changed — and why the rewrite will perform better.</p>
+      </div>
+
+      {/* Two-column script cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+
+        {/* Original transcript */}
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-full bg-muted/60 flex items-center justify-center border border-border/50">
+              <ScrollText className="w-4 h-4 text-muted-foreground" />
+            </div>
+            <div>
+              <h3 className="font-bold text-base">Original Script</h3>
+              <p className="text-xs text-muted-foreground">What the video actually says</p>
+            </div>
+          </div>
+          <div className="bg-card/60 border border-border/40 rounded-xl p-5 text-sm leading-relaxed whitespace-pre-wrap font-mono text-muted-foreground flex-1 min-h-[200px]">
+            {transcript ? (
+              <>
+                {displayTranscript}
+                {truncated && (
+                  <button
+                    className="block mt-2 text-xs text-primary hover:underline"
+                    onClick={() => setOriginalExpanded(!originalExpanded)}
+                  >
+                    {originalExpanded ? "Show less" : `Show ${transcript.length - 400} more characters`}
+                  </button>
+                )}
+              </>
+            ) : (
+              <span className="text-muted-foreground/50 italic">Transcript not available</span>
+            )}
+          </div>
+          <div className="flex gap-2">
+            {transcript && (
+              <Button variant="outline" size="sm" className="bg-card/50 text-xs" onClick={() => onCopy(transcript)}>
+                {copied ? <><Check className="w-3 h-3 mr-1 text-emerald-500" />Copied</> : <><Copy className="w-3 h-3 mr-1" />Copy</>}
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Viral rewrite */}
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20">
+              <Flame className="w-4 h-4 text-primary" />
+            </div>
+            <div>
+              <h3 className="font-bold text-base text-primary">Ultra-Viral Rewrite</h3>
+              <p className="text-xs text-muted-foreground">Engineered for maximum engagement</p>
+            </div>
+          </div>
+          <div className="relative group flex-1 min-h-[200px]">
+            <div className="absolute -inset-1 bg-gradient-to-br from-primary/20 to-primary/0 rounded-xl blur opacity-30 group-hover:opacity-60 transition duration-700" />
+            <div className="relative bg-card/80 border border-primary/25 rounded-xl p-5 text-sm leading-relaxed whitespace-pre-wrap font-mono h-full">
+              {result.improvedScript}
+            </div>
+          </div>
+          <div className="flex gap-2 flex-wrap">
+            <Button variant="outline" size="sm" className="bg-card/50 text-xs" onClick={() => onCopy(result.improvedScript)}>
+              {copied ? <><Check className="w-3 h-3 mr-1 text-emerald-500" />Copied</> : <><Copy className="w-3 h-3 mr-1" />Copy Script</>}
+            </Button>
+            {supported && (
+              <Button variant="outline" size="sm" className="bg-card/50 text-xs" onClick={() => isSpeaking ? stop() : speak(result.improvedScript)}>
+                {isSpeaking ? <><VolumeX className="w-3 h-3 mr-1" />Stop</> : <><Volume2 className="w-3 h-3 mr-1" />Read Aloud</>}
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Why this works */}
+      {result.scriptBreakdown && (
+        <Card className="bg-primary/5 border-primary/10">
+          <CardHeader><CardTitle className="text-base flex items-center gap-2"><Zap className="w-4 h-4 text-primary" />Why the rewrite works</CardTitle></CardHeader>
+          <CardContent><p className="text-sm text-muted-foreground leading-relaxed">{result.scriptBreakdown}</p></CardContent>
+        </Card>
+      )}
+
+      <Separator className="opacity-40" />
+
+      {/* Toggle full analysis */}
+      <button
+        className="flex items-center justify-center gap-2 text-sm text-muted-foreground hover:text-foreground transition-colors mx-auto"
+        onClick={() => setShowAnalysis(!showAnalysis)}
+      >
+        {showAnalysis ? <><ChevronUp className="w-4 h-4" />Hide full analysis</> : <><ChevronDown className="w-4 h-4" />Show full analysis (score, hook, strengths, fixes)</>}
+      </button>
+
+      {showAnalysis && <ResultsPanel result={result} copied={copied} onCopy={onCopy} />}
     </div>
   );
 }
@@ -432,7 +549,7 @@ function Analyzer() {
             {analyzeBtn(!youtubeUrl.trim() || urlMutation.isPending, urlMutation.isPending, () => urlMutation.mutate({ data: { youtubeUrl, topic: topic || null } }), "Analyze Video")}
             {urlMutation.isError && <ErrorBanner message={(urlMutation.error as { error?: string })?.error ?? "Could not analyze the video."} />}
             {urlMutation.isPending && <SimpleLoading label="Fetching transcript & analyzing..." sub="This usually takes 10–30 seconds." />}
-            {urlMutation.data && !urlMutation.isPending && <ResultsPanel result={urlMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} />}
+            {urlMutation.data && !urlMutation.isPending && <UrlResultsView result={urlMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} />}
           </TabsContent>
 
           {/* --- Upload Video Tab --- */}
