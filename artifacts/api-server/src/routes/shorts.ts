@@ -65,22 +65,21 @@ Analyze the provided script/transcript and return a JSON object with EXACTLY thi
 
 CRITICAL RULES:
 - hook.rating MUST be exactly one of: best, good, average, not_good — no other values are allowed
-- ALWAYS respond in English, regardless of the language of the input
+- LANGUAGE: Respond in the SAME language as the input script/transcript. If the input is Hindi, write ALL text fields in Hindi. If English, write in English. Match the language exactly.
 - strengths: 2-4 items, weakPoints: 2-4 items, improvements: 3-5 items
 - Be brutally honest but constructive
 - Focus on hook power, pacing, retention, call-to-action, emotional triggers
 - Return ONLY valid JSON, no markdown fences
 
 ULTRA-VIRAL REWRITE RULES (improvedScript):
-The rewritten script MUST be dramatically more engaging than the original. Apply ALL of these:
-1. HOOK (first 2-3 seconds): Open with a SHOCKING statement, a bold controversial claim, a surprising fact, or a pattern interrupt. Make it impossible to scroll past. Use "POV:", "Nobody talks about this:", "I tried X and...", "This changed everything:" style openers if relevant.
-2. CURIOSITY LOOP: Tease the payoff early — make them NEED to keep watching to find out the answer/result.
-3. PATTERN INTERRUPTS: Include 1-2 unexpected twists, dramatic pauses "[pause]", or direction changes mid-script to re-capture attention.
-4. EMOTIONAL TRIGGERS: Use words that trigger emotion — shocking, unbelievable, life-changing, secret, dangerous, most people don't know, you won't believe.
+The rewritten script MUST be SHORT (30-45 seconds when spoken = 60-90 words MAX) and dramatically more engaging than the original. Apply ALL of these:
+1. HOOK (first 2-3 seconds): Open with a SHOCKING statement, a bold controversial claim, a surprising fact, or a pattern interrupt. Make it impossible to scroll past.
+2. CURIOSITY LOOP: Tease the payoff early — make them NEED to keep watching.
+3. PATTERN INTERRUPTS: Include 1 unexpected twist or dramatic pause "[pause]" mid-script.
+4. EMOTIONAL TRIGGERS: Use powerful emotion words in the input language.
 5. PACING: Short punchy sentences. Maximum 8-10 words per sentence. Use line breaks for rhythm.
-6. SOCIAL PROOF or STAKES: Add urgency, stakes, or relatability ("I was about to give up when...", "5 million people are doing this wrong").
-7. CALL TO ACTION: End with a powerful, specific CTA — not generic "like and subscribe" but something tied to the content ("Comment 'YES' if this happened to you", "Follow for part 2").
-The rewrite should feel like it was written by the top 0.1% of viral content creators.`;
+6. CALL TO ACTION: End with ONE powerful, specific CTA tied to the content.
+KEEP IT TIGHT: The script must be short enough to read aloud in 30-45 seconds. No padding, no filler.`;
 
 const GENERATE_SYSTEM_PROMPT = `You are a YouTube Shorts viral content expert. Given a description of a video (which has no audio/voiceover), generate the most engaging script possible for the creator to record.
 
@@ -92,9 +91,10 @@ Return a JSON object with this exact structure:
 }
 
 Rules:
-- ALWAYS respond in English
+- Respond in the same language the user wrote their description in. If they wrote in Hindi, write the script in Hindi.
+- Keep the script SHORT — 60-90 words max (30-45 seconds spoken)
 - Open with an incredibly strong hook (first 3 seconds are everything)
-- Include 1-2 pattern interrupts to maintain retention
+- Include 1 pattern interrupt to maintain retention
 - End with a strong call-to-action
 - Return ONLY valid JSON, no markdown fences`;
 
@@ -330,9 +330,18 @@ router.post("/shorts/analyze-url", async (req, res): Promise<void> => {
     return;
   }
 
+  // Try Hindi captions first, then any available language
+  async function fetchBestTranscript(vid: string) {
+    try {
+      const hi = await YoutubeTranscript.fetchTranscript(vid, [{ lang: "hi" }]);
+      if (hi?.length) return hi;
+    } catch { /* fall through */ }
+    return YoutubeTranscript.fetchTranscript(vid);
+  }
+
   // Fetch transcript, stats, and oEmbed info all in parallel
   const [transcriptResult, statsResult, oembedResult] = await Promise.allSettled([
-    YoutubeTranscript.fetchTranscript(videoId),
+    fetchBestTranscript(videoId),
     fetchVideoStats(videoId),
     fetchOEmbed(youtubeUrl),
   ]);

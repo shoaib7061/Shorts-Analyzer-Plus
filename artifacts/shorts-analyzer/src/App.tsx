@@ -56,10 +56,10 @@ type GeneratedScript = { script: string; breakdown: string; hooks: string[] };
 type VideoStep = "uploading" | "extracting" | "transcribing" | "analyzing" | null;
 
 const VIDEO_STEPS: { key: VideoStep; label: string; sub: string }[] = [
-  { key: "uploading",   label: "Uploading video",    sub: "Sending your file to the server" },
-  { key: "extracting",  label: "Extracting audio",   sub: "Stripping audio track with ffmpeg" },
-  { key: "transcribing",label: "Transcribing speech",sub: "Running Whisper AI on the audio" },
-  { key: "analyzing",   label: "Analyzing with AI",  sub: "Generating feedback and rewrite" },
+  { key: "uploading",   label: "Uploading video",    sub: "Sending your file — large videos take 30-60s" },
+  { key: "extracting",  label: "Extracting audio",   sub: "Pulling the audio track with ffmpeg" },
+  { key: "transcribing",label: "Transcribing speech",sub: "Whisper AI is converting speech to text (this takes a minute)" },
+  { key: "analyzing",   label: "Analyzing with AI",  sub: "Almost done — generating your feedback & viral rewrite" },
 ];
 
 function getScoreColor(score: number) {
