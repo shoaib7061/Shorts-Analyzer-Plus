@@ -73,14 +73,15 @@ CRITICAL RULES:
 - Return ONLY valid JSON, no markdown fences
 
 ULTRA-VIRAL REWRITE RULES (improvedScript — WRITE IN HINDI):
-The rewritten script MUST be SHORT (30-45 seconds when spoken = 60-90 words MAX) and dramatically more engaging than the original. Write it in Hindi (Devanagari). Apply ALL of these:
-1. HOOK (first 2-3 seconds): Open with a SHOCKING statement or pattern interrupt in Hindi. Make it impossible to scroll past.
-2. CURIOSITY LOOP: Tease the payoff early — make them NEED to keep watching.
-3. PATTERN INTERRUPTS: Include 1 unexpected twist or dramatic pause "[pause]" mid-script.
-4. EMOTIONAL TRIGGERS: Use powerful Hindi words that trigger emotion.
+The rewritten script must be DRAMATICALLY more engaging than the original. Write it fully in Hindi (Devanagari script). Apply ALL of these:
+1. HOOK (first 2-3 seconds): Open with a SHOCKING statement or bold claim in Hindi — impossible to scroll past.
+2. CURIOSITY LOOP: Tease the payoff early — make them NEED to keep watching till the end.
+3. PATTERN INTERRUPTS: Include 2-3 unexpected twists or dramatic pauses "[pause]" to re-capture attention.
+4. EMOTIONAL TRIGGERS: Use powerful Hindi words that trigger emotion — shock, disbelief, excitement, FOMO.
 5. PACING: Short punchy sentences. Maximum 8-10 words per sentence. Use line breaks for rhythm.
-6. CALL TO ACTION: End with ONE powerful CTA in Hindi tied to the content.
-KEEP IT TIGHT: The script must be short enough to read aloud in 30-45 seconds. No padding, no filler.`;
+6. SOCIAL PROOF or STAKES: Add urgency or relatability ("करोड़ों लोग यह गलती करते हैं", "मुझे यकीन नहीं था लेकिन...").
+7. CALL TO ACTION: End with a powerful, specific CTA in Hindi tied to the content — not generic.
+Write a COMPLETE, full-length script — do not cut it short. Cover the full arc: hook → build-up → payoff → CTA.`;
 
 const GENERATE_SYSTEM_PROMPT = `You are a YouTube Shorts viral content expert. Given a description of a video (which has no audio/voiceover), generate the most engaging script possible for the creator to record.
 
@@ -407,7 +408,7 @@ router.post("/shorts/analyze-audio", upload.single("audio"), async (req, res): P
   try {
     const transcription = await groq.audio.transcriptions.create({
       file: new File([req.file.buffer], req.file.originalname || "audio.wav", { type: req.file.mimetype || "audio/wav" }),
-      model: "whisper-large-v3",
+      model: "whisper-large-v3-turbo",
       response_format: "text",
     });
     transcript = typeof transcription === "string" ? transcription : (transcription as { text: string }).text;
@@ -441,7 +442,7 @@ router.post("/shorts/analyze-video", upload.single("video"), async (req, res): P
     const audioBuffer = await extractAudioBuffer(req.file.buffer, req.file.mimetype);
     const transcription = await groq.audio.transcriptions.create({
       file: new File([audioBuffer], "audio.mp3", { type: "audio/mpeg" }),
-      model: "whisper-large-v3",
+      model: "whisper-large-v3-turbo",
       response_format: "text",
     });
     transcript = typeof transcription === "string" ? transcription : (transcription as { text: string }).text;
