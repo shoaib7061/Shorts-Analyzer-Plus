@@ -19,6 +19,19 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 200
 const router: IRouter = Router();
 
 const ANALYSIS_MODEL = "llama-3.3-70b-versatile";
+const FALLBACK_MODEL  = "llama-3.1-8b-instant";
+
+async function groqChatWithFallback(params: Omit<Parameters<typeof groq.chat.completions.create>[0], "model">) {
+  try {
+    return await groq.chat.completions.create({ model: ANALYSIS_MODEL, ...params });
+  } catch (err) {
+    const status = err && typeof err === "object" && "status" in err ? (err as { status: number }).status : null;
+    if (status === 429) {
+      return await groq.chat.completions.create({ model: FALLBACK_MODEL, ...params });
+    }
+    throw err;
+  }
+}
 
 type VideoStats = {
   title: string;
@@ -141,8 +154,7 @@ Engagement Rate: ${engagementRate}
 Your overallVerdict MUST reference the actual view count (${fmtCount(stats.views)} views) and explain WHY this video got those results — what specific viral triggers, hook style, emotional hooks, algorithm signals, or audience psychology drove this exact performance.`;
   }
 
-  const response = await groq.chat.completions.create({
-    model: ANALYSIS_MODEL,
+  const response = await groqChatWithFallback({
     temperature: 0,
     max_tokens: 4096,
     messages: [
@@ -166,8 +178,7 @@ Your overallVerdict MUST reference the actual view count (${fmtCount(stats.views
 }
 
 async function runGenerate(description: string, topic?: string | null): Promise<unknown> {
-  const response = await groq.chat.completions.create({
-    model: ANALYSIS_MODEL,
+  const response = await groqChatWithFallback({
     temperature: 0.7,
     max_tokens: 2048,
     messages: [
@@ -301,8 +312,7 @@ Views: ${fmtN(stats.views)} | Likes: ${fmtN(stats.likes)} | Comments: ${fmtN(sta
 Your overallVerdict MUST explain WHY this video with title "${title}" got ${fmtN(stats.views)} views.`;
   }
 
-  const response = await groq.chat.completions.create({
-    model: ANALYSIS_MODEL,
+  const response = await groqChatWithFallback({
     temperature: 0.3,
     max_tokens: 4096,
     messages: [
