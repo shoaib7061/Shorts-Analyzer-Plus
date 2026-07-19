@@ -73,15 +73,17 @@ CRITICAL RULES:
 - Return ONLY valid JSON, no markdown fences
 
 ULTRA-VIRAL REWRITE RULES (improvedScript — WRITE IN HINDI):
-The rewritten script must be DRAMATICALLY more engaging than the original. Write it fully in Hindi (Devanagari script). Apply ALL of these:
-1. HOOK (first 2-3 seconds): Open with a SHOCKING statement or bold claim in Hindi — impossible to scroll past.
-2. CURIOSITY LOOP: Tease the payoff early — make them NEED to keep watching till the end.
+⚠️ MOST IMPORTANT RULE: The rewrite MUST be about the EXACT SAME topic, facts, story, and content as the original transcript. Do NOT change the subject. Do NOT invent a different video. If the video is about a cat playing with a magnet — rewrite THAT. If it's about cooking — rewrite THAT. NEVER substitute generic viral content.
+
+The rewrite must only improve the DELIVERY (hook, pacing, emotion, structure) while keeping ALL the original information intact. Write it fully in Hindi (Devanagari script). Apply ALL of these:
+1. HOOK (first 2-3 seconds): Open with a SHOCKING statement or bold claim about THIS SPECIFIC video's topic — impossible to scroll past.
+2. CURIOSITY LOOP: Tease THIS video's payoff early — make them NEED to keep watching till the end.
 3. PATTERN INTERRUPTS: Include 2-3 unexpected twists or dramatic pauses "[pause]" to re-capture attention.
-4. EMOTIONAL TRIGGERS: Use powerful Hindi words that trigger emotion — shock, disbelief, excitement, FOMO.
+4. EMOTIONAL TRIGGERS: Use powerful Hindi words that trigger emotion about THIS specific content.
 5. PACING: Short punchy sentences. Maximum 8-10 words per sentence. Use line breaks for rhythm.
-6. SOCIAL PROOF or STAKES: Add urgency or relatability ("करोड़ों लोग यह गलती करते हैं", "मुझे यकीन नहीं था लेकिन...").
-7. CALL TO ACTION: End with a powerful, specific CTA in Hindi tied to the content — not generic.
-Write a COMPLETE, full-length script — do not cut it short. Cover the full arc: hook → build-up → payoff → CTA.`;
+6. SOCIAL PROOF or STAKES: Add urgency or relatability tied to THIS video's topic.
+7. CALL TO ACTION: End with a powerful, specific CTA in Hindi about THIS content — not generic.
+Write a COMPLETE script covering the same arc as the original — just dramatically more viral.`;
 
 const GENERATE_SYSTEM_PROMPT = `You are a YouTube Shorts viral content expert. Given a description of a video (which has no audio/voiceover), generate the most engaging script possible for the creator to record.
 
