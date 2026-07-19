@@ -38,3 +38,6 @@ externalPort = 80
 [userenv.development]
 
 [userenv.production]
+
+[nix]
+channel = "stable-25_05"

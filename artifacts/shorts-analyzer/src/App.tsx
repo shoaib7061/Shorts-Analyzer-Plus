@@ -163,30 +163,92 @@ function VideoProgress({ step }: { step: VideoStep }) {
 }
 
 // --- URL Results: dual-script view + collapsible full analysis ---
-function UrlResultsView({ result, copied, onCopy }: { result: ShortAnalysis; copied: boolean; onCopy: (t: string) => void }) {
+function UrlResultsView({ result, copied, onCopy, topic }: { result: ShortAnalysis; copied: boolean; onCopy: (t: string) => void; topic?: string }) {
   const { isSpeaking, speak, stop, supported } = useTTS();
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [originalExpanded, setOriginalExpanded] = useState(false);
 
-  const isTitleBased = result.transcriptSource === "title";
-  const transcript = result.originalTranscript ?? "";
+  // Inline audio upload state (for when there are no captions)
+  const [audioResult, setAudioResult] = useState<ShortAnalysis | null>(null);
+  const [audioStep, setAudioStep] = useState<VideoStep>(null);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const audioFileRef = useRef<HTMLInputElement>(null);
+  const audioTimerRefs = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  const displayResult = audioResult ?? result;
+  const isTitleBased = !audioResult && result.transcriptSource === "title";
+  const transcript = displayResult.originalTranscript ?? "";
   const truncated = transcript.length > 400;
   const displayTranscript = truncated && !originalExpanded ? transcript.slice(0, 400) + "…" : transcript;
+
+  async function handleAudioUpload(file: File) {
+    audioTimerRefs.current.forEach(clearTimeout);
+    audioTimerRefs.current = [];
+    setAudioError(null);
+    setAudioResult(null);
+    setAudioStep("uploading");
+    const t1 = setTimeout(() => setAudioStep("extracting"),   4000);
+    const t2 = setTimeout(() => setAudioStep("transcribing"), 15000);
+    const t3 = setTimeout(() => setAudioStep("analyzing"),    40000);
+    audioTimerRefs.current = [t1, t2, t3];
+    try {
+      const formData = new FormData();
+      formData.append("video", file);
+      if (topic) formData.append("topic", topic);
+      const res = await fetch(`${import.meta.env.BASE_URL}api/shorts/analyze-video`, { method: "POST", body: formData });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Analysis failed");
+      setAudioResult(data as ShortAnalysis);
+    } catch (err) {
+      setAudioError(err instanceof Error ? err.message : "Upload failed");
+    } finally {
+      audioTimerRefs.current.forEach(clearTimeout);
+      audioTimerRefs.current = [];
+      setAudioStep(null);
+    }
+  }
 
   return (
     <div className="flex flex-col gap-6 animate-in fade-in slide-in-from-bottom-4 duration-700">
 
-      {/* Title-based analysis notice */}
-      {isTitleBased && (
-        <div className="flex items-start gap-3 p-4 rounded-xl bg-blue-500/10 border border-blue-500/20">
-          <Lightbulb className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
-          <div>
-            <p className="font-semibold text-blue-300 text-sm">Analyzed from video title</p>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              This video has no captions, so the AI analyzed it based on its title
-              {result.videoTitle ? <strong> "{result.videoTitle}"</strong> : ""} and generated both a reconstructed script and an ultra-viral rewrite. For a full transcript-based analysis, use the Upload tab.
-            </p>
+      {/* Title-based notice + inline audio upload */}
+      {isTitleBased && !audioStep && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/8 p-5 flex flex-col gap-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-amber-300 text-sm">No captions found — analysis based on video title only</p>
+              <p className="text-xs text-muted-foreground mt-1">
+                YouTube blocks audio extraction from servers. The script below is an AI estimate based on the title
+                {result.videoTitle ? <> <strong>"{result.videoTitle}"</strong></> : ""}. For an accurate analysis, upload the actual video file:
+              </p>
+            </div>
           </div>
+          <div
+            className="border-2 border-dashed border-amber-500/30 rounded-lg p-5 flex flex-col items-center gap-3 cursor-pointer hover:border-amber-500/60 hover:bg-amber-500/5 transition-colors"
+            onClick={() => audioFileRef.current?.click()}
+            onDragOver={e => e.preventDefault()}
+            onDrop={e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) handleAudioUpload(f); }}
+          >
+            <Upload className="w-8 h-8 text-amber-400" />
+            <div className="text-center">
+              <p className="font-semibold text-sm text-amber-300">Upload the video file for real audio analysis</p>
+              <p className="text-xs text-muted-foreground mt-0.5">Drop here or click to select · MP4, MOV, WebM, MP3</p>
+            </div>
+            <input ref={audioFileRef} type="file" accept="video/*,audio/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) handleAudioUpload(f); }} />
+          </div>
+          {audioError && <p className="text-xs text-rose-400 flex items-center gap-1"><AlertTriangle className="w-3 h-3" />{audioError}</p>}
+        </div>
+      )}
+
+      {/* Upload progress */}
+      {audioStep && <VideoProgress step={audioStep} />}
+
+      {/* Success notice after audio analysis */}
+      {audioResult && (
+        <div className="flex items-center gap-2 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <p className="text-xs text-emerald-300 font-medium">Audio analysed — showing results from actual video audio</p>
         </div>
       )}
 
@@ -256,15 +318,15 @@ function UrlResultsView({ result, copied, onCopy }: { result: ShortAnalysis; cop
           <div className="relative group flex-1 min-h-[200px]">
             <div className="absolute -inset-1 bg-gradient-to-br from-primary/20 to-primary/0 rounded-xl blur opacity-30 group-hover:opacity-60 transition duration-700" />
             <div className="relative bg-card/80 border border-primary/25 rounded-xl p-5 text-sm leading-relaxed whitespace-pre-wrap font-mono h-full">
-              {result.improvedScript}
+              {displayResult.improvedScript}
             </div>
           </div>
           <div className="flex gap-2 flex-wrap">
-            <Button variant="outline" size="sm" className="bg-card/50 text-xs" onClick={() => onCopy(result.improvedScript)}>
+            <Button variant="outline" size="sm" className="bg-card/50 text-xs" onClick={() => onCopy(displayResult.improvedScript)}>
               {copied ? <><Check className="w-3 h-3 mr-1 text-emerald-500" />Copied</> : <><Copy className="w-3 h-3 mr-1" />Copy Script</>}
             </Button>
             {supported && (
-              <Button variant="outline" size="sm" className="bg-card/50 text-xs" onClick={() => isSpeaking ? stop() : speak(result.improvedScript)}>
+              <Button variant="outline" size="sm" className="bg-card/50 text-xs" onClick={() => isSpeaking ? stop() : speak(displayResult.improvedScript)}>
                 {isSpeaking ? <><VolumeX className="w-3 h-3 mr-1" />Stop</> : <><Volume2 className="w-3 h-3 mr-1" />Read Aloud</>}
               </Button>
             )}
@@ -273,10 +335,10 @@ function UrlResultsView({ result, copied, onCopy }: { result: ShortAnalysis; cop
       </div>
 
       {/* Why this works */}
-      {result.scriptBreakdown && (
+      {displayResult.scriptBreakdown && (
         <Card className="bg-primary/5 border-primary/10">
           <CardHeader><CardTitle className="text-base flex items-center gap-2"><Zap className="w-4 h-4 text-primary" />Why the rewrite works</CardTitle></CardHeader>
-          <CardContent><p className="text-sm text-muted-foreground leading-relaxed">{result.scriptBreakdown}</p></CardContent>
+          <CardContent><p className="text-sm text-muted-foreground leading-relaxed">{displayResult.scriptBreakdown}</p></CardContent>
         </Card>
       )}
 
@@ -290,7 +352,7 @@ function UrlResultsView({ result, copied, onCopy }: { result: ShortAnalysis; cop
         {showAnalysis ? <><ChevronUp className="w-4 h-4" />Hide full analysis</> : <><ChevronDown className="w-4 h-4" />Show full analysis (score, hook, strengths, fixes)</>}
       </button>
 
-      {showAnalysis && <ResultsPanel result={result} copied={copied} onCopy={onCopy} />}
+      {showAnalysis && <ResultsPanel result={displayResult} copied={copied} onCopy={onCopy} />}
     </div>
   );
 }
@@ -585,7 +647,7 @@ function Analyzer() {
             {analyzeBtn(!youtubeUrl.trim() || urlMutation.isPending, urlMutation.isPending, () => urlMutation.mutate({ data: { youtubeUrl, topic: topic || null } }), "Analyze Video")}
             {urlMutation.isError && <ErrorBanner message={getApiErrorMessage(urlMutation.error, "Could not analyze the video.")} />}
             {urlMutation.isPending && <SimpleLoading label="Fetching transcript & analyzing..." sub="This usually takes 10–30 seconds." />}
-            {urlMutation.data && !urlMutation.isPending && <UrlResultsView result={urlMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} />}
+            {urlMutation.data && !urlMutation.isPending && <UrlResultsView result={urlMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} topic={topic || undefined} />}
           </TabsContent>
 
           {/* --- Upload Video Tab --- */}
