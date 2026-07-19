@@ -71,6 +71,7 @@ export interface ShortAnalysis {
      */
   overallScore: number;
   overallVerdict: string;
+  viralTitles?: string[];
   hook: HookAnalysis;
   strengths: StrengthItem[];
   weakPoints: WeakPointItem[];

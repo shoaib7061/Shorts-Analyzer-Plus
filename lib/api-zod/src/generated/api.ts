@@ -38,6 +38,7 @@ export const analyzeShortResponseOverallScoreMax = 100;
 export const AnalyzeShortResponse = zod.object({
   "overallScore": zod.number().min(analyzeShortResponseOverallScoreMin).max(analyzeShortResponseOverallScoreMax),
   "overallVerdict": zod.string(),
+  "viralTitles": zod.array(zod.string()).optional(),
   "hook": zod.object({
   "rating": zod.enum(['best', 'good', 'average', 'not_good']),
   "verdict": zod.string(),
@@ -78,6 +79,7 @@ export const analyzeShortFromUrlResponseOverallScoreMax = 100;
 export const AnalyzeShortFromUrlResponse = zod.object({
   "overallScore": zod.number().min(analyzeShortFromUrlResponseOverallScoreMin).max(analyzeShortFromUrlResponseOverallScoreMax),
   "overallVerdict": zod.string(),
+  "viralTitles": zod.array(zod.string()).optional(),
   "hook": zod.object({
   "rating": zod.enum(['best', 'good', 'average', 'not_good']),
   "verdict": zod.string(),

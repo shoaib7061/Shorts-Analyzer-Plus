@@ -18,8 +18,10 @@ const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 200 * 1024 * 1024 } });
 const router: IRouter = Router();
 
-const ANALYSIS_MODEL = "llama-3.3-70b-versatile";
-const FALLBACK_MODEL  = "llama-3.1-8b-instant";
+// Use the fast 8b model by default — it's 5-10x quicker and fully capable for Shorts analysis.
+// Fall back to the larger model only on 429 rate-limit errors.
+const ANALYSIS_MODEL = "llama-3.1-8b-instant";
+const FALLBACK_MODEL  = "llama-3.3-70b-versatile";
 
 async function groqChatWithFallback(params: Omit<Parameters<typeof groq.chat.completions.create>[0], "model">) {
   try {
@@ -58,6 +60,13 @@ Analyze the provided script/transcript and return a JSON object with EXACTLY thi
 {
   "overallScore": <integer 0-100>,
   "overallVerdict": "<2-3 sentence summary. If real performance stats are provided, explain WHY the video got those specific view/like counts.>",
+  "viralTitles": [
+    "<ULTRA-VIRAL title option 1 — power number + specific outcome>",
+    "<ULTRA-VIRAL title option 2 — curiosity gap / mystery>",
+    "<ULTRA-VIRAL title option 3 — shock / controversy>",
+    "<ULTRA-VIRAL title option 4 — 'how I' transformation story>",
+    "<ULTRA-VIRAL title option 5 — relatable pain / fear>"
+  ],
   "hook": {
     "rating": "<MUST be exactly one of: best, good, average, not_good>",
     "verdict": "<one sentence verdict on the hook>",
@@ -84,6 +93,13 @@ CRITICAL RULES:
 - Be brutally honest but constructive
 - Focus on hook power, pacing, retention, call-to-action, emotional triggers
 - Return ONLY valid JSON, no markdown fences
+
+ULTRA-VIRAL TITLES RULES (viralTitles array — WRITE IN ENGLISH):
+- Generate EXACTLY 5 title options, each using a DIFFERENT viral formula (listed above)
+- Each title MUST be about THIS SPECIFIC video's topic — never generic
+- Keep titles under 60 characters
+- Use power words: "secret", "nobody tells you", "I tried", "shocking", numbers like "5x", "in 24 hours", etc.
+- Make every title impossible NOT to click
 
 ULTRA-VIRAL REWRITE RULES (improvedScript — WRITE IN HINDI):
 ⚠️ MOST IMPORTANT RULE: The rewrite MUST be about the EXACT SAME topic, facts, story, and content as the original transcript. Do NOT change the subject. Do NOT invent a different video. If the video is about a cat playing with a magnet — rewrite THAT. If it's about cooking — rewrite THAT. NEVER substitute generic viral content.
@@ -156,7 +172,7 @@ Your overallVerdict MUST reference the actual view count (${fmtCount(stats.views
 
   const response = await groqChatWithFallback({
     temperature: 0,
-    max_tokens: 4096,
+    max_tokens: 2048,
     messages: [
       { role: "system", content: ANALYZE_SYSTEM_PROMPT },
       { role: "user", content: userMessage },
@@ -199,7 +215,9 @@ async function extractAudioBuffer(videoBuffer: Buffer, mimeType: string): Promis
   const outputPath = join(tmpdir(), `${id}.mp3`);
   await writeFile(inputPath, videoBuffer);
   await new Promise<void>((resolve, reject) => {
+    // Cap at 90 seconds — Shorts are max 60s so this covers everything without wasting time on long files
     ffmpeg(inputPath).noVideo().audioCodec("libmp3lame").audioBitrate(32).audioFrequency(16000).audioChannels(1)
+      .duration(90)
       .output(outputPath).on("end", resolve).on("error", reject).run();
   });
   const audio = await readFile(outputPath);
@@ -314,7 +332,7 @@ Your overallVerdict MUST explain WHY this video with title "${title}" got ${fmtN
 
   const response = await groqChatWithFallback({
     temperature: 0.3,
-    max_tokens: 4096,
+    max_tokens: 2048,
     messages: [
       { role: "system", content: ANALYZE_SYSTEM_PROMPT },
       { role: "user", content: userMessage },

@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Loader2, Zap, Target, TrendingUp, AlertTriangle, CheckCircle2,
   XCircle, Copy, Check, Link, Upload, FileText, X, Volume2, VolumeX,
-  EyeOff, Lightbulb, Flame, ScrollText, ChevronDown, ChevronUp
+  EyeOff, Lightbulb, Flame, ScrollText, ChevronDown, ChevronUp, Sparkles
 } from "lucide-react";
 import { useAnalyzeShort, useAnalyzeShortFromUrl } from "@workspace/api-client-react";
 import NotFound from "@/pages/not-found";
@@ -35,6 +35,7 @@ function getApiErrorMessage(err: unknown, fallback = "Something went wrong. Plea
 type ShortAnalysis = {
   overallScore: number;
   overallVerdict: string;
+  viralTitles?: string[];
   hook: { rating: "best" | "good" | "average" | "not_good"; verdict: string; explanation: string };
   strengths: { title: string; description: string }[];
   weakPoints: { title: string; description: string; suggestion: string }[];
@@ -56,10 +57,10 @@ type GeneratedScript = { script: string; breakdown: string; hooks: string[] };
 type VideoStep = "uploading" | "extracting" | "transcribing" | "analyzing" | null;
 
 const VIDEO_STEPS: { key: VideoStep; label: string; sub: string }[] = [
-  { key: "uploading",   label: "Uploading video",    sub: "Sending your file — large videos take 30-60s" },
-  { key: "extracting",  label: "Extracting audio",   sub: "Pulling the audio track with ffmpeg" },
-  { key: "transcribing",label: "Transcribing speech",sub: "Whisper AI is converting speech to text (this takes a minute)" },
-  { key: "analyzing",   label: "Analyzing with AI",  sub: "Almost done — generating your feedback & viral rewrite" },
+  { key: "uploading",   label: "Uploading video",    sub: "Sending your file to the server" },
+  { key: "extracting",  label: "Extracting audio",   sub: "Pulling the audio track — only first 90s used" },
+  { key: "transcribing",label: "Transcribing speech",sub: "Whisper AI converting speech to text" },
+  { key: "analyzing",   label: "Analyzing with AI",  sub: "Generating feedback, viral titles & rewrite" },
 ];
 
 function getScoreColor(score: number) {
@@ -157,8 +158,39 @@ function VideoProgress({ step }: { step: VideoStep }) {
           );
         })}
       </div>
-      <p className="text-xs text-muted-foreground">This can take 30–90 seconds for longer videos</p>
+      <p className="text-xs text-muted-foreground">Typically 20–40 seconds — audio is capped at 90s</p>
     </div>
+  );
+}
+
+// --- Viral Titles Card ---
+function ViralTitlesCard({ titles, copied, onCopy }: { titles: string[]; copied: boolean; onCopy: (t: string) => void }) {
+  if (!titles || titles.length === 0) return null;
+  return (
+    <Card className="bg-gradient-to-br from-primary/10 to-primary/5 border-primary/25">
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center gap-2 text-primary">
+          <Sparkles className="w-5 h-5" />
+          Ultra-Viral Title Ideas
+        </CardTitle>
+        <p className="text-xs text-muted-foreground">5 ready-to-use titles engineered for maximum clicks — pick your favourite</p>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        {titles.map((title, i) => (
+          <div key={i} className="group flex items-center gap-3 p-3 bg-card/60 rounded-lg border border-border/40 hover:border-primary/30 transition-colors">
+            <div className="w-6 h-6 rounded-full bg-primary/20 text-primary flex items-center justify-center shrink-0 text-xs font-bold">{i + 1}</div>
+            <p className="text-sm font-medium flex-1">{title}</p>
+            <button
+              className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-primary/10"
+              onClick={() => onCopy(title)}
+              title="Copy title"
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 text-muted-foreground" />}
+            </button>
+          </div>
+        ))}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -250,6 +282,11 @@ function UrlResultsView({ result, copied, onCopy, topic }: { result: ShortAnalys
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <p className="text-xs text-emerald-300 font-medium">Audio analysed — showing results from actual video audio</p>
         </div>
+      )}
+
+      {/* Viral titles — shown first, most prominent */}
+      {(displayResult.viralTitles ?? []).length > 0 && (
+        <ViralTitlesCard titles={displayResult.viralTitles!} copied={copied} onCopy={onCopy} />
       )}
 
       {/* Script comparison heading */}
@@ -363,6 +400,11 @@ function ResultsPanel({ result, copied, onCopy }: { result: ShortAnalysis; copie
 
   return (
     <div className="flex flex-col gap-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
+      {/* Viral titles — always shown first */}
+      {(result.viralTitles ?? []).length > 0 && (
+        <ViralTitlesCard titles={result.viralTitles!} copied={copied} onCopy={onCopy} />
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Card className="md:col-span-1 bg-card/40 border-border/40 overflow-hidden relative">
           <div className="absolute top-0 right-0 w-32 h-32 bg-primary/5 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
@@ -646,7 +688,7 @@ function Analyzer() {
             {topicInput}
             {analyzeBtn(!youtubeUrl.trim() || urlMutation.isPending, urlMutation.isPending, () => urlMutation.mutate({ data: { youtubeUrl, topic: topic || null } }), "Analyze Video")}
             {urlMutation.isError && <ErrorBanner message={getApiErrorMessage(urlMutation.error, "Could not analyze the video.")} />}
-            {urlMutation.isPending && <SimpleLoading label="Fetching transcript & analyzing..." sub="This usually takes 10–30 seconds." />}
+            {urlMutation.isPending && <SimpleLoading label="Fetching transcript & analyzing..." sub="Usually done in under 20 seconds." />}
             {urlMutation.data && !urlMutation.isPending && <UrlResultsView result={urlMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} topic={topic || undefined} />}
           </TabsContent>
 
@@ -683,7 +725,7 @@ function Analyzer() {
                   </>
                 )}
               </div>
-              <p className="text-xs text-muted-foreground">Audio is extracted and transcribed with Whisper, then analyzed by AI. Takes 30–90 seconds.</p>
+              <p className="text-xs text-muted-foreground">Audio is extracted (first 90s only) and transcribed with Whisper, then analyzed by AI. Usually 20–40 seconds.</p>
             </div>
             {topicInput}
             {analyzeBtn(!videoFile || !!videoStep, !!videoStep, handleVideoAnalyze, "Analyze Video")}
@@ -701,7 +743,7 @@ function Analyzer() {
             {topicInput}
             {analyzeBtn(script.length < 10 || scriptMutation.isPending, scriptMutation.isPending, () => scriptMutation.mutate({ data: { script, topic: topic || null } }), "Analyze Script")}
             {scriptMutation.isError && <ErrorBanner message={getApiErrorMessage(scriptMutation.error)} />}
-            {scriptMutation.isPending && <SimpleLoading label="Analyzing your script..." sub="Usually takes 10–20 seconds." />}
+            {scriptMutation.isPending && <SimpleLoading label="Analyzing your script..." sub="Usually done in under 15 seconds." />}
             {scriptMutation.data && !scriptMutation.isPending && <ResultsPanel result={scriptMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} />}
           </TabsContent>
 

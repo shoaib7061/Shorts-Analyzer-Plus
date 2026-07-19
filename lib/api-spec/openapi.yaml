@@ -184,6 +184,11 @@ components:
           maximum: 100
         overallVerdict:
           type: string
+        viralTitles:
+          type: array
+          items:
+            type: string
+          description: 5 ultra-viral title options for this video
         hook:
           $ref: "#/components/schemas/HookAnalysis"
         strengths:
