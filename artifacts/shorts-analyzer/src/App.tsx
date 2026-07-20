@@ -179,6 +179,44 @@ function SimpleLoading({ label, sub }: { label: string; sub?: string }) {
   );
 }
 
+const URL_STEPS = [
+  { key: "captions",  label: "Fetching captions",   sub: "Pulling transcript from YouTube" },
+  { key: "analyzing", label: "Analyzing with AI",    sub: "Generating titles, hashtags & viral rewrite" },
+] as const;
+
+function UrlProgress() {
+  const [stepIdx, setStepIdx] = useState(0);
+  useEffect(() => {
+    // Move to "analyzing" after 2s — captions fetch is almost instant
+    const t = setTimeout(() => setStepIdx(1), 2000);
+    return () => clearTimeout(t);
+  }, []);
+  return (
+    <div className="w-full py-10 flex flex-col items-center gap-8 border border-border/40 rounded-xl bg-card/20 px-6">
+      <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center border border-primary/20 animate-pulse">
+        <Zap className="w-8 h-8 text-primary animate-bounce" />
+      </div>
+      <div className="w-full max-w-sm flex flex-col gap-3">
+        {URL_STEPS.map((s, i) => {
+          const isDone = i < stepIdx;
+          const isActive = i === stepIdx;
+          return (
+            <div key={s.key} className={`flex items-center gap-3 p-3 rounded-lg transition-all ${isActive ? "bg-primary/10 border border-primary/20" : isDone ? "opacity-50" : "opacity-30"}`}>
+              <div className={`w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${isDone ? "bg-emerald-500" : isActive ? "bg-primary animate-pulse" : "bg-muted"}`}>
+                {isDone ? <Check className="w-3 h-3 text-white" /> : <span className="text-xs font-bold text-white">{i + 1}</span>}
+              </div>
+              <div>
+                <p className={`text-sm font-semibold ${isActive ? "text-primary" : "text-foreground"}`}>{s.label}</p>
+                {isActive && <p className="text-xs text-muted-foreground">{s.sub}</p>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function VideoProgress({ step }: { step: VideoStep }) {
   return (
     <div className="w-full py-10 flex flex-col items-center gap-8 border border-border/40 rounded-xl bg-card/20 px-6">
@@ -803,7 +841,7 @@ function Analyzer() {
             {topicInput}
             {analyzeBtn(!youtubeUrl.trim() || urlMutation.isPending, urlMutation.isPending, () => urlMutation.mutate({ data: { youtubeUrl, topic: topic || null } }), "Analyze Video")}
             {urlMutation.isError && <ErrorBanner message={getApiErrorMessage(urlMutation.error, "Could not analyze the video.")} />}
-            {urlMutation.isPending && <SimpleLoading label="Fetching transcript & analyzing..." sub="Usually done in under 20 seconds." />}
+            {urlMutation.isPending && <UrlProgress />}
             {urlMutation.data && !urlMutation.isPending && <UrlResultsView result={urlMutation.data as ShortAnalysis} copied={copied} onCopy={copyToClipboard} topic={topic || undefined} />}
           </TabsContent>
 

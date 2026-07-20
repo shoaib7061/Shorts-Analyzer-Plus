@@ -303,7 +303,7 @@ Your overallVerdict MUST explain WHY this video with title "${title}" got ${fmtN
 
   const response = await groqChatWithFallback({
     temperature: 0.3,
-    max_tokens: 2048,
+    max_tokens: 2000,
     messages: [
       { role: "system", content: ANALYZE_SYSTEM_PROMPT },
       { role: "user", content: userMessage },
@@ -312,7 +312,6 @@ Your overallVerdict MUST explain WHY this video with title "${title}" got ${fmtN
   });
   const content = response.choices[0]?.message?.content;
   if (!content) throw new Error("No response from AI");
-
   const parsed = JSON.parse(content) as Record<string, unknown>;
   if (parsed.hook && typeof parsed.hook === "object") {
     const hook = parsed.hook as Record<string, unknown>;
@@ -358,7 +357,10 @@ router.post("/shorts/analyze-url", async (req, res): Promise<void> => {
 
   if (transcriptResult.status === "fulfilled") {
     // Fast path — captions available
-    const transcript = transcriptResult.value.map((s) => s.text).join(" ").replace(/\s+/g, " ").trim();
+    // Cap at 1200 chars — Shorts are ≤60s so full transcripts are short anyway,
+    // but some auto-generated captions include repeated/duplicate lines; trim to stay fast.
+    const full = transcriptResult.value.map((s) => s.text).join(" ").replace(/\s+/g, " ").trim();
+    const transcript = full.length > 1200 ? full.slice(0, 1200) : full;
     if (transcript.length >= 10) {
       transcriptSource = "captions";
       originalTranscript = transcript;
