@@ -56,14 +56,58 @@ type ShortAnalysis = {
 
 type GeneratedScript = { script: string; breakdown: string; hooks: string[] };
 
-type VideoStep = "uploading" | "extracting" | "transcribing" | "analyzing" | null;
+type VideoStep = "extracting" | "transcribing" | "analyzing" | null;
 
 const VIDEO_STEPS: { key: VideoStep; label: string; sub: string }[] = [
-  { key: "uploading",   label: "Uploading video",    sub: "Sending your file to the server" },
-  { key: "extracting",  label: "Extracting audio",   sub: "Pulling the audio track — only first 90s used" },
+  { key: "extracting",  label: "Extracting audio",   sub: "Pulling audio track in your browser — instant" },
   { key: "transcribing",label: "Transcribing speech",sub: "Whisper AI converting speech to text" },
   { key: "analyzing",   label: "Analyzing with AI",  sub: "Generating feedback, viral titles & rewrite" },
 ];
+
+// ---------------------------------------------------------------------------
+// Extract audio from a video file entirely in the browser.
+// Returns a WAV blob at 16 kHz mono, capped at 30 seconds.
+// Sending ~1 MB audio instead of a 50-200 MB video makes analysis 10× faster.
+// ---------------------------------------------------------------------------
+async function extractAudioInBrowser(file: File): Promise<Blob> {
+  const arrayBuffer = await file.arrayBuffer();
+  const audioCtx = new AudioContext({ sampleRate: 16000 });
+  let audioBuffer: AudioBuffer;
+  try {
+    audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+  } finally {
+    audioCtx.close();
+  }
+
+  // Cap at 30 seconds (Shorts are ≤60s; first 30s contains hook + body)
+  const sampleRate = 16000;
+  const maxSamples = sampleRate * 30;
+  const srcSamples = audioBuffer.getChannelData(0); // mono — channel 0
+  const samples = srcSamples.length > maxSamples ? srcSamples.slice(0, maxSamples) : srcSamples;
+
+  // Encode raw PCM into a WAV blob
+  const numSamples = samples.length;
+  const wavBuffer = new ArrayBuffer(44 + numSamples * 2);
+  const view = new DataView(wavBuffer);
+  const write = (off: number, s: string) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+  write(0, "RIFF");
+  view.setUint32(4, 36 + numSamples * 2, true);
+  write(8, "WAVE");
+  write(12, "fmt ");
+  view.setUint32(16, 16, true);   // PCM chunk size
+  view.setUint16(20, 1, true);    // PCM format
+  view.setUint16(22, 1, true);    // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // byte rate
+  view.setUint16(32, 2, true);    // block align
+  view.setUint16(34, 16, true);   // bits per sample
+  write(36, "data");
+  view.setUint32(40, numSamples * 2, true);
+  for (let i = 0; i < numSamples; i++) {
+    view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, samples[i])) * 0x7fff, true);
+  }
+  return new Blob([wavBuffer], { type: "audio/wav" });
+}
 
 function getScoreColor(score: number) {
   if (score >= 80) return "text-emerald-500";
@@ -644,38 +688,50 @@ function Analyzer() {
 
     setVideoError(null);
     setVideoResult(null);
-    setVideoStep("uploading");
-
-    // Simulate progress steps
-    const t1 = setTimeout(() => setVideoStep("extracting"),   4000);
-    const t2 = setTimeout(() => setVideoStep("transcribing"), 15000);
-    const t3 = setTimeout(() => setVideoStep("analyzing"),    40000);
-    videoStepTimerRefs.current = [t1, t2, t3];
-
-    // 5-minute timeout
-    const timeout = setTimeout(() => abort.abort(), 5 * 60 * 1000);
+    setVideoStep("extracting");
 
     try {
+      // Step 1 — extract audio in the browser (fast, no upload of full video)
+      let audioBlob: Blob;
+      try {
+        audioBlob = await extractAudioInBrowser(videoFile);
+      } catch {
+        throw new Error("Could not read audio from this video. Please try a different file.");
+      }
+
+      // Step 2 — transcribe
+      setVideoStep("transcribing");
       const formData = new FormData();
-      formData.append("video", videoFile);
+      formData.append("audio", audioBlob, "audio.wav");
       if (topic) formData.append("topic", topic);
-      const res = await fetch(`${import.meta.env.BASE_URL}api/shorts/analyze-video`, {
-        method: "POST",
-        body: formData,
-        signal: abort.signal,
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Analysis failed");
-      setVideoResult(data as ShortAnalysis);
+
+      // Step 3 — after a beat, show analyzing
+      const t1 = setTimeout(() => setVideoStep("analyzing"), 5000);
+      videoStepTimerRefs.current = [t1];
+
+      // 90-second timeout — audio is tiny so this is plenty
+      const timeout = setTimeout(() => abort.abort(), 90 * 1000);
+
+      try {
+        const res = await fetch(`${import.meta.env.BASE_URL}api/shorts/analyze-audio`, {
+          method: "POST",
+          body: formData,
+          signal: abort.signal,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Analysis failed");
+        setVideoResult(data as ShortAnalysis);
+      } finally {
+        clearTimeout(timeout);
+      }
     } catch (err) {
       if ((err as Error).name === "AbortError") {
-        setVideoError("Request timed out. The video may be too long. Please try a shorter clip.");
+        setVideoError("Request timed out. Please try again.");
       } else {
         setVideoError(err instanceof Error ? err.message : "Something went wrong");
       }
     } finally {
       clearVideoStepTimers();
-      clearTimeout(timeout);
       setVideoStep(null);
     }
   };
