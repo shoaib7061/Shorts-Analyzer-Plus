@@ -54,65 +54,16 @@ function normalizeHookRating(rating: unknown): "best" | "good" | "average" | "no
   return "not_good"; // poor, bad, terrible, weak, not_good, etc.
 }
 
-const ANALYZE_SYSTEM_PROMPT = `You are a world-class YouTube Shorts viral content strategist and copywriter. You've studied every viral short on YouTube and know exactly what makes people stop scrolling, watch to the end, and smash the like button.
+// Kept intentionally concise — fewer input tokens = faster LLM response.
+const ANALYZE_SYSTEM_PROMPT = `YouTube Shorts viral strategist. Analyze the script and return ONLY valid JSON (no markdown fences):
+{"overallScore":<0-100>,"overallVerdict":"<2-3 sentences; cite real view counts if stats given>","viralTitles":["<power-number title>","<curiosity-gap title>","<shock title>","<how-I transformation>","<relatable-pain title>"],"hook":{"rating":"<best|good|average|not_good>","verdict":"<1 sentence>","explanation":"<why>"},"strengths":[{"title":"","description":""}],"weakPoints":[{"title":"","description":"","suggestion":""}],"improvements":[{"area":"","tip":""}],"improvedScript":"<Hindi rewrite>","scriptBreakdown":"<viral techniques used>"}
 
-Analyze the provided script/transcript and return a JSON object with EXACTLY this structure:
-{
-  "overallScore": <integer 0-100>,
-  "overallVerdict": "<2-3 sentence summary. If real performance stats are provided, explain WHY the video got those specific view/like counts.>",
-  "viralTitles": [
-    "<ULTRA-VIRAL title option 1 — power number + specific outcome>",
-    "<ULTRA-VIRAL title option 2 — curiosity gap / mystery>",
-    "<ULTRA-VIRAL title option 3 — shock / controversy>",
-    "<ULTRA-VIRAL title option 4 — 'how I' transformation story>",
-    "<ULTRA-VIRAL title option 5 — relatable pain / fear>"
-  ],
-  "hook": {
-    "rating": "<MUST be exactly one of: best, good, average, not_good>",
-    "verdict": "<one sentence verdict on the hook>",
-    "explanation": "<detailed explanation of why the hook works or doesn't>"
-  },
-  "strengths": [
-    { "title": "<strength title>", "description": "<detailed explanation>" }
-  ],
-  "weakPoints": [
-    { "title": "<weak point title>", "description": "<what's wrong>", "suggestion": "<specific fix>" }
-  ],
-  "improvements": [
-    { "area": "<area to improve>", "tip": "<actionable, specific tip>" }
-  ],
-  "improvedScript": "<ULTRA-VIRAL REWRITE — see rules below>",
-  "scriptBreakdown": "<section-by-section explanation of every viral technique used in the rewrite>"
-}
-
-CRITICAL RULES:
-- hook.rating MUST be exactly one of: best, good, average, not_good — no other values are allowed
-- LANGUAGE: Write ALL analysis fields (overallVerdict, hook verdict/explanation, strengths, weakPoints, improvements, scriptBreakdown) in ENGLISH only.
-- EXCEPTION: The "improvedScript" field MUST be written in HINDI (Devanagari script), regardless of the input language. Always write the viral rewrite in Hindi.
-- strengths: 2-4 items, weakPoints: 2-4 items, improvements: 3-5 items
-- Be brutally honest but constructive
-- Focus on hook power, pacing, retention, call-to-action, emotional triggers
-- Return ONLY valid JSON, no markdown fences
-
-ULTRA-VIRAL TITLES RULES (viralTitles array — WRITE IN ENGLISH):
-- Generate EXACTLY 5 title options, each using a DIFFERENT viral formula (listed above)
-- Each title MUST be about THIS SPECIFIC video's topic — never generic
-- Keep titles under 60 characters
-- Use power words: "secret", "nobody tells you", "I tried", "shocking", numbers like "5x", "in 24 hours", etc.
-- Make every title impossible NOT to click
-
-ULTRA-VIRAL REWRITE RULES (improvedScript — WRITE IN HINDI):
-⚠️ MOST IMPORTANT RULE: The rewrite MUST be about the EXACT SAME topic, facts, story, and content as the original transcript. Do NOT change the subject. Do NOT invent a different video. If the video is about a cat playing with a magnet — rewrite THAT. If it's about cooking — rewrite THAT. NEVER substitute generic viral content.
-
-The rewrite must only improve the DELIVERY (hook, pacing, emotion, structure) while keeping ALL the original information intact. Write it fully in Hindi (Devanagari script). Apply ALL of these:
-1. HOOK (first 2-3 seconds): Open with a SHOCKING statement or bold claim about THIS SPECIFIC video's topic — impossible to scroll past.
-2. CURIOSITY LOOP: Tease THIS video's payoff early — make them NEED to keep watching till the end.
-3. PATTERN INTERRUPTS: Include 2-3 unexpected twists or dramatic pauses "[pause]" to re-capture attention.
-4. EMOTIONAL TRIGGERS: Use powerful Hindi words that trigger emotion about THIS specific content.
-5. PACING: Short punchy sentences. Maximum 8-10 words per sentence. Use line breaks for rhythm.
-6. SOCIAL PROOF or STAKES: Add urgency or relatability tied to THIS video's topic.
-7. CALL TO ACTION: End with a powerful, specific CTA in Hindi about THIS content — not generic.
-Write a COMPLETE script covering the same arc as the original — just dramatically more viral.`;
+RULES:
+- hook.rating must be exactly: best, good, average, or not_good — nothing else
+- All fields except improvedScript: ENGLISH only
+- improvedScript: HINDI (Devanagari script) — keep ALL original facts, only improve delivery (hook, pacing, emotion). Open with a shocking hook, add 2 pattern interrupts [pause], end with a Hindi CTA
+- viralTitles: 5 English titles under 60 chars each, each a different formula, all specific to THIS video's topic
+- strengths: 2-4 items | weakPoints: 2-4 items | improvements: 3-5 items`;
 
 const GENERATE_SYSTEM_PROMPT = `You are a YouTube Shorts viral content expert. Given a description of a video (which has no audio/voiceover), generate the most engaging script possible for the creator to record.
 
@@ -172,7 +123,7 @@ Your overallVerdict MUST reference the actual view count (${fmtCount(stats.views
 
   const response = await groqChatWithFallback({
     temperature: 0,
-    max_tokens: 2048,
+    max_tokens: 1400,
     messages: [
       { role: "system", content: ANALYZE_SYSTEM_PROMPT },
       { role: "user", content: userMessage },
@@ -215,9 +166,9 @@ async function extractAudioBuffer(videoBuffer: Buffer, mimeType: string): Promis
   const outputPath = join(tmpdir(), `${id}.mp3`);
   await writeFile(inputPath, videoBuffer);
   await new Promise<void>((resolve, reject) => {
-    // Cap at 90 seconds — Shorts are max 60s so this covers everything without wasting time on long files
-    ffmpeg(inputPath).noVideo().audioCodec("libmp3lame").audioBitrate(32).audioFrequency(16000).audioChannels(1)
-      .duration(90)
+    // 60s cap (Shorts max), 16 kHz mono, 16 kbps — smallest file Whisper can work with
+    ffmpeg(inputPath).noVideo().audioCodec("libmp3lame").audioBitrate(16).audioFrequency(16000).audioChannels(1)
+      .duration(60)
       .output(outputPath).on("end", resolve).on("error", reject).run();
   });
   const audio = await readFile(outputPath);
