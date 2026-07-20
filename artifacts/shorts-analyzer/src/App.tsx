@@ -36,6 +36,8 @@ type ShortAnalysis = {
   overallScore: number;
   overallVerdict: string;
   viralTitles?: string[];
+  hashtags?: string[];
+  viralDescription?: string;
   hook: { rating: "best" | "good" | "average" | "not_good"; verdict: string; explanation: string };
   strengths: { title: string; description: string }[];
   weakPoints: { title: string; description: string; suggestion: string }[];
@@ -163,34 +165,83 @@ function VideoProgress({ step }: { step: VideoStep }) {
   );
 }
 
-// --- Viral Titles Card ---
-function ViralTitlesCard({ titles, copied, onCopy }: { titles: string[]; copied: boolean; onCopy: (t: string) => void }) {
-  if (!titles || titles.length === 0) return null;
+// --- Viral Content Card (titles + hashtags + description) ---
+function ViralTitlesCard({ titles, hashtags, viralDescription, copied, onCopy }: {
+  titles?: string[]; hashtags?: string[]; viralDescription?: string;
+  copied: boolean; onCopy: (t: string) => void;
+}) {
+  if (!titles?.length && !hashtags?.length && !viralDescription) return null;
   return (
-    <Card className="bg-gradient-to-br from-primary/10 to-primary/5 border-primary/25">
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-primary">
-          <Sparkles className="w-5 h-5" />
-          Ultra-Viral Title Ideas
-        </CardTitle>
-        <p className="text-xs text-muted-foreground">5 ready-to-use titles engineered for maximum clicks — pick your favourite</p>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-2">
-        {titles.map((title, i) => (
-          <div key={i} className="group flex items-center gap-3 p-3 bg-card/60 rounded-lg border border-border/40 hover:border-primary/30 transition-colors">
-            <div className="w-6 h-6 rounded-full bg-primary/20 text-primary flex items-center justify-center shrink-0 text-xs font-bold">{i + 1}</div>
-            <p className="text-sm font-medium flex-1">{title}</p>
-            <button
-              className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-primary/10"
-              onClick={() => onCopy(title)}
-              title="Copy title"
-            >
-              {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 text-muted-foreground" />}
-            </button>
-          </div>
-        ))}
-      </CardContent>
-    </Card>
+    <div className="flex flex-col gap-4">
+      {/* Viral Titles */}
+      {titles && titles.length > 0 && (
+        <Card className="bg-gradient-to-br from-primary/10 to-primary/5 border-primary/25">
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-primary">
+              <Sparkles className="w-5 h-5" />
+              Ultra-Viral Title Ideas
+            </CardTitle>
+            <p className="text-xs text-muted-foreground">5 ready-to-use titles engineered for maximum clicks — pick your favourite</p>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-2">
+            {titles.map((title, i) => (
+              <div key={i} className="group flex items-center gap-3 p-3 bg-card/60 rounded-lg border border-border/40 hover:border-primary/30 transition-colors">
+                <div className="w-6 h-6 rounded-full bg-primary/20 text-primary flex items-center justify-center shrink-0 text-xs font-bold">{i + 1}</div>
+                <p className="text-sm font-medium flex-1">{title}</p>
+                <button className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-primary/10" onClick={() => onCopy(title)} title="Copy title">
+                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 text-muted-foreground" />}
+                </button>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Hashtags + Viral Description side by side on md+ */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* Hashtags */}
+        {hashtags && hashtags.length > 0 && (
+          <Card className="bg-blue-500/5 border-blue-500/15">
+            <CardHeader className="pb-2">
+              <CardTitle className="flex items-center gap-2 text-blue-400 text-base">
+                <TrendingUp className="w-4 h-4" />
+                Hashtags
+              </CardTitle>
+              <p className="text-xs text-muted-foreground">Copy and paste into your video description</p>
+            </CardHeader>
+            <CardContent>
+              <div className="flex flex-wrap gap-2 mb-3">
+                {hashtags.map((tag, i) => (
+                  <span key={i} className="text-xs font-medium px-2 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">{tag}</span>
+                ))}
+              </div>
+              <Button variant="outline" size="sm" className="bg-card/50 text-xs w-full" onClick={() => onCopy(hashtags.join(" "))}>
+                {copied ? <><Check className="w-3 h-3 mr-1 text-emerald-500" />Copied</> : <><Copy className="w-3 h-3 mr-1" />Copy all hashtags</>}
+              </Button>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Viral Description */}
+        {viralDescription && (
+          <Card className="bg-emerald-500/5 border-emerald-500/15">
+            <CardHeader className="pb-2">
+              <CardTitle className="flex items-center gap-2 text-emerald-400 text-base">
+                <Flame className="w-4 h-4" />
+                Ultra-Viral Description
+              </CardTitle>
+              <p className="text-xs text-muted-foreground">Drop this straight into YouTube</p>
+            </CardHeader>
+            <CardContent>
+              <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap mb-3">{viralDescription}</p>
+              <Button variant="outline" size="sm" className="bg-card/50 text-xs w-full" onClick={() => onCopy(viralDescription)}>
+                {copied ? <><Check className="w-3 h-3 mr-1 text-emerald-500" />Copied</> : <><Copy className="w-3 h-3 mr-1" />Copy description</>}
+              </Button>
+            </CardContent>
+          </Card>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -284,10 +335,14 @@ function UrlResultsView({ result, copied, onCopy, topic }: { result: ShortAnalys
         </div>
       )}
 
-      {/* Viral titles — shown first, most prominent */}
-      {(displayResult.viralTitles ?? []).length > 0 && (
-        <ViralTitlesCard titles={displayResult.viralTitles!} copied={copied} onCopy={onCopy} />
-      )}
+      {/* Viral content — titles, hashtags, description */}
+      <ViralTitlesCard
+        titles={displayResult.viralTitles}
+        hashtags={displayResult.hashtags}
+        viralDescription={displayResult.viralDescription}
+        copied={copied}
+        onCopy={onCopy}
+      />
 
       {/* Script comparison heading */}
       <div className="text-center">
@@ -400,10 +455,14 @@ function ResultsPanel({ result, copied, onCopy }: { result: ShortAnalysis; copie
 
   return (
     <div className="flex flex-col gap-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
-      {/* Viral titles — always shown first */}
-      {(result.viralTitles ?? []).length > 0 && (
-        <ViralTitlesCard titles={result.viralTitles!} copied={copied} onCopy={onCopy} />
-      )}
+      {/* Viral content — titles, hashtags, description */}
+      <ViralTitlesCard
+        titles={result.viralTitles}
+        hashtags={result.hashtags}
+        viralDescription={result.viralDescription}
+        copied={copied}
+        onCopy={onCopy}
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Card className="md:col-span-1 bg-card/40 border-border/40 overflow-hidden relative">

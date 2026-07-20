@@ -56,13 +56,15 @@ function normalizeHookRating(rating: unknown): "best" | "good" | "average" | "no
 
 // Kept intentionally concise — fewer input tokens = faster LLM response.
 const ANALYZE_SYSTEM_PROMPT = `YouTube Shorts viral strategist. Analyze the script and return ONLY valid JSON (no markdown fences):
-{"overallScore":<0-100>,"overallVerdict":"<2-3 sentences; cite real view counts if stats given>","viralTitles":["<power-number title>","<curiosity-gap title>","<shock title>","<how-I transformation>","<relatable-pain title>"],"hook":{"rating":"<best|good|average|not_good>","verdict":"<1 sentence>","explanation":"<why>"},"strengths":[{"title":"","description":""}],"weakPoints":[{"title":"","description":"","suggestion":""}],"improvements":[{"area":"","tip":""}],"improvedScript":"<Hindi rewrite>","scriptBreakdown":"<viral techniques used>"}
+{"overallScore":<0-100>,"overallVerdict":"<2-3 sentences; cite real view counts if stats given>","viralTitles":["<power-number title>","<curiosity-gap title>","<shock title>","<how-I transformation>","<relatable-pain title>"],"hashtags":["#tag1","#tag2","#tag3","#tag4","#tag5","#tag6","#tag7","#tag8","#tag9","#tag10"],"viralDescription":"<ultra-viral YouTube description>","hook":{"rating":"<best|good|average|not_good>","verdict":"<1 sentence>","explanation":"<why>"},"strengths":[{"title":"","description":""}],"weakPoints":[{"title":"","description":"","suggestion":""}],"improvements":[{"area":"","tip":""}],"improvedScript":"<Hindi rewrite>","scriptBreakdown":"<viral techniques used>"}
 
 RULES:
 - hook.rating must be exactly: best, good, average, or not_good — nothing else
 - All fields except improvedScript: ENGLISH only
 - improvedScript: HINDI (Devanagari script) — keep ALL original facts, only improve delivery (hook, pacing, emotion). Open with a shocking hook, add 2 pattern interrupts [pause], end with a Hindi CTA
-- viralTitles: 5 English titles under 60 chars each, each a different formula, all specific to THIS video's topic
+- viralTitles: 5 English titles under 60 chars each, each a different formula, specific to THIS video's topic
+- hashtags: exactly 10 relevant hashtags with # prefix — mix of broad (#shorts #viral) and niche tags specific to this video's topic
+- viralDescription: 3-4 lines in English — hook line first, key value/story, then 3-5 relevant hashtags inline. Make it irresistible to click "more"
 - strengths: 2-4 items | weakPoints: 2-4 items | improvements: 3-5 items`;
 
 const GENERATE_SYSTEM_PROMPT = `You are a YouTube Shorts viral content expert. Given a description of a video (which has no audio/voiceover), generate the most engaging script possible for the creator to record.
