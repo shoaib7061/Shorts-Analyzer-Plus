@@ -51,7 +51,31 @@ function normalizeHookRating(rating: unknown): "best" | "good" | "average" | "no
   if (s === "best" || s === "excellent" || s === "great" || s === "outstanding") return "best";
   if (s === "good") return "good";
   if (s === "average" || s === "ok" || s === "okay" || s === "fair" || s === "moderate" || s === "decent") return "average";
-  return "not_good"; // poor, bad, terrible, weak, not_good, etc.
+  return "not_good";
+}
+
+// Always returns a valid response — fills in safe defaults for any field the AI omitted or truncated.
+// This prevents "Invalid AI response structure" errors when the model skips a field.
+function sanitizeAnalysis(raw: unknown): Record<string, unknown> {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const hook = (r.hook && typeof r.hook === "object" ? r.hook : {}) as Record<string, unknown>;
+  return {
+    overallScore: typeof r.overallScore === "number" ? Math.min(100, Math.max(0, Math.round(r.overallScore))) : 50,
+    overallVerdict: typeof r.overallVerdict === "string" ? r.overallVerdict : "",
+    viralTitles: Array.isArray(r.viralTitles) ? r.viralTitles : [],
+    hashtags: Array.isArray(r.hashtags) ? r.hashtags : [],
+    viralDescription: typeof r.viralDescription === "string" ? r.viralDescription : "",
+    hook: {
+      rating: normalizeHookRating(hook.rating),
+      verdict: typeof hook.verdict === "string" ? hook.verdict : "",
+      explanation: typeof hook.explanation === "string" ? hook.explanation : "",
+    },
+    strengths: Array.isArray(r.strengths) ? r.strengths : [],
+    weakPoints: Array.isArray(r.weakPoints) ? r.weakPoints : [],
+    improvements: Array.isArray(r.improvements) ? r.improvements : [],
+    improvedScript: typeof r.improvedScript === "string" ? r.improvedScript : "",
+    scriptBreakdown: typeof r.scriptBreakdown === "string" ? r.scriptBreakdown : "",
+  };
 }
 
 // Kept intentionally concise — fewer input tokens = faster LLM response.
@@ -125,7 +149,7 @@ Your overallVerdict MUST reference the actual view count (${fmtCount(stats.views
 
   const response = await groqChatWithFallback({
     temperature: 0,
-    max_tokens: 1400,
+    max_tokens: 2000,
     messages: [
       { role: "system", content: ANALYZE_SYSTEM_PROMPT },
       { role: "user", content: userMessage },
@@ -240,13 +264,7 @@ router.post("/shorts/analyze", async (req, res): Promise<void> => {
   try { raw = await runAnalysis(parsed.data.script, parsed.data.topic); }
   catch (err) { req.log.error(err, "AI analysis failed"); res.status(500).json({ error: getAIErrorMessage(err) }); return; }
 
-  const validated = AnalyzeShortResponse.safeParse(raw);
-  if (!validated.success) {
-    req.log.error({ error: validated.error.message, raw }, "Zod validation failed");
-    res.status(500).json({ error: "Invalid AI response structure" });
-    return;
-  }
-  res.json(validated.data);
+  res.json(sanitizeAnalysis(raw));
 });
 
 type OEmbedInfo = { title: string; author: string; thumbnailUrl: string | null };
@@ -365,15 +383,8 @@ router.post("/shorts/analyze-url", async (req, res): Promise<void> => {
     catch (err) { req.log.error(err, "Title-based analysis failed"); res.status(500).json({ error: getAIErrorMessage(err) }); return; }
   }
 
-  const validated = AnalyzeShortResponse.safeParse(raw);
-  if (!validated.success) {
-    req.log.error({ error: validated.error.message, raw }, "Zod validation failed");
-    res.status(500).json({ error: "Invalid AI response structure" });
-    return;
-  }
-
   res.json({
-    ...validated.data,
+    ...sanitizeAnalysis(raw),
     videoStats: videoStats ?? null,
     originalTranscript,
     transcriptSource,
@@ -406,13 +417,7 @@ router.post("/shorts/analyze-audio", upload.single("audio"), async (req, res): P
   try { raw = await runAnalysis(transcript, topic); }
   catch (err) { req.log.error(err, "AI analysis failed"); res.status(500).json({ error: getAIErrorMessage(err) }); return; }
 
-  const validated = AnalyzeShortResponse.safeParse(raw);
-  if (!validated.success) {
-    req.log.error({ error: validated.error.message, raw }, "Zod validation failed");
-    res.status(500).json({ error: "Invalid AI response structure" });
-    return;
-  }
-  res.json(validated.data);
+  res.json(sanitizeAnalysis(raw));
 });
 
 // POST /api/shorts/analyze-video — upload video, server-side ffmpeg extraction
@@ -440,13 +445,7 @@ router.post("/shorts/analyze-video", upload.single("video"), async (req, res): P
   try { raw = await runAnalysis(transcript, topic); }
   catch (err) { req.log.error(err, "AI analysis failed"); res.status(500).json({ error: getAIErrorMessage(err) }); return; }
 
-  const validated = AnalyzeShortResponse.safeParse(raw);
-  if (!validated.success) {
-    req.log.error({ error: validated.error.message, raw }, "Zod validation failed");
-    res.status(500).json({ error: "Invalid AI response structure" });
-    return;
-  }
-  res.json(validated.data);
+  res.json(sanitizeAnalysis(raw));
 });
 
 // POST /api/shorts/generate-script — generate script for silent video
